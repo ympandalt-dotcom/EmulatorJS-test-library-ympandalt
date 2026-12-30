@@ -309,9 +309,14 @@ let sure3ds=false;
 function ready3ds(g,startOver){
   const go=()=>{sure3ds=true;dlg.close();play(g,startOver)}, back=btn('Back',()=>dlg.close());
   if(!window.crossOriginIsolated){
+    if(!('serviceWorker' in navigator)){
+      const ios=/CriOS|FxiOS|EdgiOS/.test(navigator.userAgent);
+      show(h('h2',{textContent:ios?'Open Romik in Safari':'This browser can’t run 3DS'}),h('p',{textContent:ios?'On iPad and iPhone, 3DS can’t start in this browser. Open this same address in Safari, sign in, and add your 3DS game there.':'3DS needs a feature this browser doesn’t offer. Try Safari, Chrome, Edge or Firefox.'}),h('div',{className:'row'},btn('Back',()=>dlg.close(),'go wide')));
+      return false;
+    }
     if(sessionStorage.getItem('kb-iso-tried')){
       sessionStorage.removeItem('kb-iso-tried');
-      show(h('h2',{textContent:'This browser can’t run 3DS'}),h('p',{textContent:'It doesn’t allow the multi-threading that 3DS needs. Try Chrome, Edge or Firefox on a computer.'}),h('div',{className:'row'},btn('Back',()=>dlg.close(),'go wide')));
+      show(h('h2',{textContent:'This browser can’t run 3DS'}),h('p',{textContent:'Multi-threading did not switch on. Close this tab, open Romik again and retry. If it still fails, use a computer.'}),h('div',{className:'row'},btn('Back',()=>dlg.close(),'go wide')));
     } else { sessionStorage.setItem('kb-iso-tried','1'); sessionStorage.setItem('kb-next',JSON.stringify([g.id,startOver])); isolate() }
     return false;
   }
