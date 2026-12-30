@@ -21,11 +21,13 @@ const SYS={
   segaGG:{name:'Game Gear',ext:'gg',pad:'0'}, pce:{name:'PC Engine',ext:'pce',pad:'0'},
   ngp:{name:'Neo Pocket',ext:'ngp ngc',pad:'0'}, ws:{name:'WonderSwan',ext:'ws wsc',pad:'4'},
   '3ds':{name:'3DS',ext:'3ds cci cxi 3dsx zcci zcxi z3dsx',pad:'3'},
+  psx:{name:'PS1',ext:'cue chd pbp ecm',pad:'p'}, ps2:{name:'PS2',ext:'isz',pad:'p'},
   switch:{name:'Switch',ext:'nsp xci nro',pad:'4'},
   vb:{name:'Virtual Boy',ext:'vb',pad:'4'}, atari2600:{name:'Atari 2600',ext:'a26',pad:'0'}
 };
 const EXT={}; for(const [k,s] of Object.entries(SYS)) s.ext.split(' ').forEach(e=>EXT[e]=k);
 const IMG={png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',webp:'image/webp',gif:'image/gif'};
+const LOOSE=/^(bin|iso|img)$/;   /* these could be several systems, so look inside */
 const extOf=n=>(n.match(/\.([^./]+)$/)||['',''])[1].toLowerCase();
 const baseOf=n=>n.split('/').pop().replace(/\.[^.]+$/,'');
 const tidy=n=>baseOf(n).replace(/[\[(][^\])]*[\])]/g,'').replace(/[_]+/g,' ').replace(/\s+/g,' ').trim()||baseOf(n);
@@ -139,8 +141,16 @@ function details(g){
       g.hasProg&&btn(g.fav?'Unfavourite':'Favourite',async()=>{g.fav=!g.fav;await saveGame(g);render();details(g)}),
       btn('Change image',async()=>{const [f]=await pick('image/*');if(f){g.img=f;g.photo=true;await saveGame(g);render();details(g)}}),
       btn('Remove',async e=>{if(!sure){sure=true;e.target.textContent='Tap again to remove';return}await removeGame(g);dlg.close();render();toast('Removed')},'alt danger')),
-    h('label',{},'Name',name), g.pack||g.core==='switch'?null:sysSelect(g),
+    h('label',{},'Name',name), g.pack||g.core==='switch'||g.disc?null:sysSelect(g),
     g.pack&&h('p',{className:'note'},'Free homebrew, licence '+g.license+'. ',h('a',{href:g.source,target:'_blank',rel:'noopener',textContent:'Source and author'})));
+}
+async function psxBios(){
+  const b=await get('roms','bios:psx');
+  show(h('h2',{textContent:'PS1 BIOS'}),h('p',{textContent:b?b.name+' is saved on this device.':'Optional. Many PS1 games start without it, but some need the BIOS file from a console you own, such as scph5501.bin.'}),
+    h('p',{className:'note',textContent:'Match it to your games: scph5500 for Japan, scph5501 for USA, scph5502 for Europe. It is never synced.'}),
+    h('div',{className:'row'},b&&btn('Remove',async()=>{await del('roms','bios:psx');psxBios()},'alt danger'),btn(b?'Replace':'Add BIOS file',async()=>{
+      const [f]=await pick(); if(!f) return; if(f.size!==524288) return toast('A PS1 BIOS is exactly 512 KB. That file is not one.');
+      await put('roms','bios:psx',{name:/^scph\d+\.bin$/i.test(f.name)?f.name.toLowerCase():'scph5501.bin',blob:f}); toast('PS1 BIOS saved'); psxBios()},'go'),btn('Back',settings)));
 }
 async function removeGame(g){
   await del('roms',g.id);await del('prog',g.id);
@@ -154,7 +164,7 @@ function settings(){
     sel('speed','Speed',[['turbo','Turbo'],['fast','Fast'],['sharp','Sharp picture']]),
     h('p',{className:'note',textContent:'Speed applies to 64-bit games. Turbo also skips some effects, so a few games may show glitches.'}),
     check('threads','Use several CPU cores (experimental)',threads), check('fps','Show FPS in games'),
-    controlSelect(), h('div',{className:'row'},btn('3DS screen layout',()=>{dlg.close();document.body.classList.add('playing');playEl.hidden=false;$('wait').hidden=true;playEl.classList.add('nopad','editing');DS.editor()},'alt wide')),
+    controlSelect(), h('div',{className:'row'},btn('3DS settings',settings3ds),btn('PS1 BIOS',psxBios)),
     sel('pad','Button visibility',[['auto','Fade when idle'],['always','Always visible'],['off','Hidden']]),
     h('div',{className:'row'},btn('Export backup',exportAll),btn('Import backup',()=>$('file').click()),
       shown().length<games.size&&btn('Restore free pack',async()=>{for(const g of games.values())if(g.pack&&g.gone){g.gone=false;await saveGame(g)}render();dlg.close()},'alt wide'),
@@ -164,7 +174,7 @@ function settings(){
 $('settings').onclick=settings;
 
 /* ================= adding games ================= */
-const MAX=600*1024*1024;
+const MAX=900*1024*1024;
 async function idFor(blob){
   /* very large files: fingerprint both ends and the size, so they never load into memory whole */
   if(blob.size>268435456) return 'big'+blob.size.toString(36)+await idFor(new Blob([blob.slice(0,1048576),blob.slice(-1048576)]));
@@ -175,7 +185,10 @@ async function sniff(blob,name){
   const m=[...new Uint8Array(await blob.slice(0,4).arrayBuffer())].map(v=>v.toString(16).padStart(2,'0')).join('');
   if(['80371240','37804012','40123780'].includes(m)) return 'n64';
   if(m==='4e45531a') return 'nes';
-  return EXT[extOf(name)]||null;
+  const e=extOf(name);
+  if(e==='chd'&&blob.size>1e9) return 'ps2';
+  if(LOOSE.test(e)){const d=await Disc.inspect(blob);return d?.core||null}
+  return EXT[e]||null;
 }
 /* A 3DS cartridge header says whether its contents are encrypted. Read only, nothing is unlocked. */
 async function locked3ds(f){
@@ -183,14 +196,30 @@ async function locked3ds(f){
   let v=await at(0); if(mg(v)==='NCSD') v=await at(v.getUint32(0x120,true)*0x200);
   return mg(v)==='NCCH'&&!(v.getUint8(0x18F)&4);
 }
-async function addRom(blob,name,out){
-  const core=await sniff(blob,name); if(!core&&extOf(name)!=='bin') return false;
+async function addRom(blob,name,out,force){
+  if(blob.size===524288&&/^(scph|psxonpsp)[^/]*\.bin$/i.test(name.split('/').pop())){
+    await put('roms','bios:psx',{name:name.split('/').pop().toLowerCase().replace('psxonpsp','PSXONPSP'),blob}); out.bios=true; return true;
+  }
+  const core=force??await sniff(blob,name); if(!core&&force===undefined&&!LOOSE.test(extOf(name))) return false;
+  if(core==='ps2') return addPs2(blob,name,out);
   if(core==='switch') return addSwitch(blob,name,out);
   const id=await idFor(blob), old=games.get(id);
   await put('roms',id,blob);
   const g=old&&!old.gone?old:{id,title:tidy(name),file:name.split('/').pop(),core:core||'',added:Date.now()};
   if(core==='3ds') g.locked=await locked3ds(blob);
   await saveGame(g); out.games.push([g,name]); return true;
+}
+/* PS2 discs are too big to keep in a browser, so only the details are kept. */
+async function addPs2(blob,name,out){
+  const d=await Disc.inspect(blob), id='p2'+(await idFor(blob.slice(0,1048576)))+blob.size.toString(36), old=games.get(id);
+  const g=old&&!old.gone?old:{id,title:tidy(name),file:name.split('/').pop(),core:'ps2',added:Date.now()};
+  g.disc={serial:d?.serial||'',region:d?.region||'',size:blob.size}; await saveGame(g); out.games.push([g,name]); out.ps2=g; return true;
+}
+async function addDiscs(items,out){
+  const {sets,missing,rest}=await Disc.join(items);
+  for(const s of sets) await addRom(s.blob,s.name,out,s.info?.core||'');
+  if(missing.length) out.tracks=missing[0];
+  return rest;
 }
 /* Switch packages can be many gigabytes: keep the details and pictures, not the file. */
 async function addSwitch(f,name,out){
@@ -225,13 +254,16 @@ async function readFile(f,name,out,depth=0){
   if(e==='zip'){
     let z; try{z=await JSZip.loadAsync(f)}catch(x){return out.bad.push(name)}
     if(z.file('romik.json')||z.file('kilobrick.json')) return importBackup(z,out);
+    const cd=Object.values(z.files).some(it=>/\.cue$/i.test(it.name)), parts=[];
     for(const it of Object.values(z.files)){
       const x=extOf(it.name);
-      if(it.dir||/__MACOSX|(^|\/)\./.test(it.name)||!(EXT[x]||IMG[x]||x==='bin'||x==='zip'&&depth<1)) continue;
+      if(it.dir||/__MACOSX|(^|\/)\./.test(it.name)||!(EXT[x]||IMG[x]||LOOSE.test(x)||cd&&x==='wav'||x==='zip'&&depth<1)) continue;
       if((it._data?.uncompressedSize||0)>MAX){out.bad.push(it.name);continue}
       toast('Unpacking '+it.name.split('/').pop(),60000);
-      await readFile(await it.async('blob'),it.name,out,depth+1);
+      const b=await it.async('blob');
+      if(cd&&(LOOSE.test(x)||x==='cue'||x==='wav')) parts.push([b,it.name]); else await readFile(b,it.name,out,depth+1);
     }
+    if(cd) for(const [b,n] of await addDiscs(parts,out)) await readFile(b,n,out,depth+1);
     return;
   }
   if(e==='cia'){toast('.cia is an installer, not a game Romik can start. Use .3ds or .cci.',6000);return out.cia=true}
@@ -240,7 +272,11 @@ async function readFile(f,name,out,depth=0){
 async function addFiles(files){
   if(!files.length) return;
   const out={games:[],images:[],bad:[],restored:0}; toast('Adding games',60000);
-  try{ for(const f of files) await readFile(f,f.name,out) }
+  try{
+    let list=files.map(f=>[f,f.name]);
+    if(list.some(x=>/\.cue$/i.test(x[1]))) list=await addDiscs(list,out);
+    for(const [f,n] of list) await readFile(f,n,out);
+  }
   catch(e){ toast(e&&e.name==='QuotaExceededError'?'This browser is out of storage space.':'Something went wrong while adding files.'); await loadLibrary(); return render() }
   navigator.storage?.persist?.().catch(()=>{});
   /* images named like a game become its cover */
@@ -253,9 +289,10 @@ async function addFiles(files){
   render();
   const s=[]; if(out.games.length)s.push(out.games.length+(out.games.length>1?' games added':' game added')); if(used)s.push(used+(used>1?' covers set':' cover set')); if(out.restored)s.push(out.restored+' restored');
   if(out.bad.length)s.push(out.bad.length+' not recognised'); if(out.images.length>used)s.push((out.images.length-used)+' images matched no game');
+  if(out.bios)s.push('PS1 BIOS saved'); if(out.tracks)s.push('add the .bin files together with '+out.tracks);
   if(out.cia&&!s.length) return;
   toast(s.join(', ')||'No games found in that file',4000);
-  const ask=out.games.map(x=>x[0]).find(g=>!g.core); if(ask) details(ask); else if(out.sw) trySwitch(out.sw);
+  const ask=out.games.map(x=>x[0]).find(g=>!g.core); if(ask) details(ask); else if(out.sw) trySwitch(out.sw); else if(out.ps2) Disc.openPs2(out.ps2);
 }
 /* ---- choose where a game comes from ---- */
 function addMenu(){
@@ -359,6 +396,26 @@ function goFull(){
 let sure3ds=false;
 const MOBILE=()=>APPLE_TOUCH||/Android|Mobi/i.test(navigator.userAgent);
 /* Phones and tablets get the lightest 3DS settings; "Old 3DS" also emulates less memory. */
+const N3=()=>prefs.n3||={res:'auto',sys:'auto',cpu:'100',region:'Auto',lang:'English'};
+function options3ds(){
+  const n=N3(), o=MOBILE()?{...LIGHT_3DS}:{};
+  if(n.res!=='auto') o['citra_resolution_factor']=n.res;
+  if(n.sys!=='auto') o['citra_is_new_3ds']=n.sys;
+  if(n.cpu!=='100') o['citra_cpu_clock_percentage']=n.cpu;
+  o['citra_region_value']=n.region; o['citra_language_value']=n.lang;
+  return o;
+}
+function settings3ds(){
+  const n=N3(), sel=(k,t,o)=>{const s=h('select',{},o.map(([v,x])=>h('option',{value:v,textContent:x})));s.value=n[k];s.onchange=()=>{n[k]=s.value;savePrefs()};return h('label',{},t,s)};
+  show(h('h2',{textContent:'3DS settings'}),h('p',{textContent:'These apply the next time you start a 3DS game.'}),
+    DS.presetSelect(), h('div',{className:'row'},btn('Move and resize screens',()=>{dlg.close();document.body.classList.add('playing');playEl.hidden=false;$('wait').hidden=true;playEl.classList.add('nopad','editing');DS.editor()},'alt wide')),
+    sel('res','Picture',[['auto','Automatic'],['1','1x, least memory'],['2','2x'],['3','3x'],['4','4x, fast computers']]),
+    sel('sys','Console',[['auto','Automatic'],['Old 3DS','3DS, less memory'],['New 3DS','New 3DS']]),
+    sel('cpu','3DS processor speed',[['50','50%, may help slow devices'],['75','75%'],['100','Normal'],['150','150%'],['200','200%']]),
+    sel('region','Region',['Auto','USA','Europe','Japan','Australia','Korea'].map(v=>[v,v==='Auto'?'Automatic':v])),
+    sel('lang','Language',['English','Japanese','French','Spanish','German','Italian','Dutch','Portuguese','Russian','Korean'].map(v=>[v,v])),
+    h('div',{className:'row'},btn('Back',settings),btn('Done',()=>dlg.close(),'go')));
+}
 const LIGHT_3DS={'citra_resolution_factor':'1','citra_texture_filter':'none','citra_custom_textures':'disabled','citra_use_disk_shader_cache':'disabled','citra_is_new_3ds':'Old 3DS'};
 const APPLE_TOUCH=/iPad|iPhone/.test(navigator.userAgent)||(/Macintosh/.test(navigator.userAgent)&&navigator.maxTouchPoints>1);
 function ready3ds(g,startOver){
@@ -398,18 +455,19 @@ async function play(g,startOver=false){
   if(cur) return;
   if(!g.core) return details(g);
   if(g.core==='switch') return trySwitch(g);
+  if(g.core==='ps2') return Disc.openPs2(g);
   if(g.core==='3ds'&&!sure3ds&&!ready3ds(g,startOver)) return;
   sure3ds=false;
   goFull();                                        /* must happen inside the tap */
   cur=g; fresh=startOver; emu=null; document.body.classList.add('playing'); playEl.hidden=false; $('wait').hidden=false; $('waitback').hidden=true;
   $('waitart').replaceChildren(art(g)); $('waittext').textContent='Starting '+g.title; dressPad(g.core); applyPad();
   history.pushState({play:1},'');
-  let blob; try{blob=await romOf(g)}catch(e){}
+  let blob,bios; try{blob=await romOf(g);if(g.core==='psx')bios=await get('roms','bios:psx')}catch(e){}
   if(cur!==g) return;
   if(!blob) return failed('The game file is not on this device. Add it again, or sign in and sync.');
-  window.KB_BOOT={blob,core:g.core,file:g.pack?g.rom.split('/').pop():(g.file||g.title+'.'+SYS[g.core].ext.split(' ')[0]),name:g.id.replace(':','-'),cdn:g.core==='3ds'?CDN_NEXT:CDN,threads:g.core==='3ds'||prefs.threads,volume:prefs.volume,
+  window.KB_BOOT={blob,bios,core:g.core,file:g.pack?g.rom.split('/').pop():(g.file||g.title+'.'+SYS[g.core].ext.split(' ')[0]),name:g.id.replace(':','-'),cdn:g.core==='3ds'?CDN_NEXT:CDN,threads:g.core==='3ds'||prefs.threads,volume:prefs.volume,
     split:g.core==='3ds'&&!!prefs.ds?.custom,
-    options:{...(g.core==='n64'?OPTIONS[MOBILE()&&prefs.speed==='sharp'?'fast':prefs.speed]:{}),...(g.core==='3ds'&&MOBILE()?LIGHT_3DS:{}),...(prefs.fps?{fps:'show'}:{})},started,failed,pause:pauseMenu};
+    options:{...(g.core==='n64'?OPTIONS[MOBILE()&&prefs.speed==='sharp'?'fast':prefs.speed]:{}),...(g.core==='3ds'?options3ds():{}),...(prefs.fps?{fps:'show'}:{})},started,failed,pause:pauseMenu};
   $('frame').contentWindow.location.replace('play.html');   /* replace: Back leaves the game */
   setTimeout(()=>{if(cur===g&&!emu){$('waittext').textContent='Still loading. The first start downloads the emulator.';$('waitback').hidden=false}},9000);
 }
@@ -459,7 +517,7 @@ function pauseMenu(){
     btn('Restart game',()=>{emu.gameManager.restart();close()}),
     btn('Keys and cheats',()=>{close();const b=$('frame').contentDocument.body,on=b.classList.toggle('menu');playEl.classList.toggle('nopad',on||padHidden());try{on?emu.menu.open(true):emu.menu.close()}catch(e){}toast(on?'Use the bar at the bottom. Pause again to hide it.':'')}),
     btn('Save and quit',async()=>{quitting=true;close();$('wait').hidden=false;$('waittext').textContent='Saving';await save(true);quit()},'alt wide')),
-    cur.core==='3ds'&&h('div',{className:'row'},btn('Move and resize screens',()=>{close();DS.editor()},'alt wide')),
+    cur.core==='3ds'&&DS.presetSelect(), cur.core==='3ds'&&h('div',{className:'row'},btn('Swap screens',()=>{DS.swap();close()}),btn('Move and resize',()=>{close();DS.editor()})),
     h('label',{},'Volume',vol),controlSelect(),h('label',{},'Button visibility',pad));
   dlg.addEventListener('close',()=>{if(!quitting&&cur){setPaused(false);focusGame();poke()}},{once:true});
 }
@@ -475,13 +533,15 @@ addEventListener('popstate',async()=>{if(cur){if(dlg.open)dlg.close();await save
 document.addEventListener('visibilitychange',()=>{if(document.hidden){if(emu&&!dlg.open)save(true)}else if(emu)keepAwake()});
 
 /* ---- touch pad: EmulatorJS input numbers ---- */
-const MAPS={n:{a:0,b:1,z:12,cu:23,cd:22,cl:21,cr:20},x:{a:8,b:0,x:9,y:1,z:2}}, held={};
+const MAPS={n:{a:0,b:1,z:12,cu:23,cd:22,cl:21,cr:20},x:{a:8,b:0,x:9,y:1,z:2,l2:12,r2:13,cu:23,cd:22,cl:21,cr:20}}, held={};
 let map=MAPS.n, analog=true; const FULL=0x7fff, dirs=[0,0,0,0], arms=[...document.querySelectorAll('#dpad b')];
 const sim=(i,v)=>{if(emu&&i!==undefined)try{emu.gameManager.simulateInput(0,i,v)}catch(e){}};
 function dressPad(core){
   const p=SYS[core].pad, n=p==='n'; analog=n||p==='3'; map={start:3,l:10,r:11,...(n?MAPS.n:MAPS.x)};
-  playEl.classList.toggle('pad3',p==='3'); playEl.classList.toggle('dual',core==='3ds'||core==='nds');
-  playEl.classList.remove('pad2','padn','pad0'); if(n) playEl.classList.add('padn'); else if(p!=='3'){playEl.classList.add('pad2');if(p==='0'&&core!=='gba')playEl.classList.add('pad0')}
+  const ps=p==='p'; playEl.classList.toggle('pad3',p==='3'||ps); playEl.classList.toggle('ps',ps);
+  const names=ps?{a:'○',b:'✕',x:'△',y:'□',l:'L1',r:'R1',l2:'L2',r2:'R2'}:{a:'A',b:'B',x:'X',y:'Y',l:'L',r:'R',l2:'ZL',r2:'ZR'}, say={'○':'Circle','✕':'Cross','△':'Triangle','□':'Square'};
+  for(const k in names){$('p-'+k).textContent=names[k];$('p-'+k).setAttribute('aria-label',say[names[k]]||names[k])} playEl.classList.toggle('dual',core==='3ds'||core==='nds');
+  playEl.classList.remove('pad2','padn','pad0'); if(n) playEl.classList.add('padn'); else if(p!=='3'&&!ps){playEl.classList.add('pad2');if(p==='0'&&core!=='gba')playEl.classList.add('pad0')}
   $('p-x').hidden=$('p-y').hidden=core==='gba'; $('p-z').textContent=n?'Z':'Select';
 }
 const hasPadGamepad=()=>[...(navigator.getGamepads?.()||[])].some(Boolean);
@@ -496,14 +556,14 @@ function key(n,on){
   if(!!held[n]===on) return; held[n]=on; $('p-'+n).classList.toggle('dn',on);
   sim(map[n],on?(map[n]>15?FULL:1):0); if(on) navigator.vibrate?.(8);
 }
-for(const n of ['a','b','x','y','l','r','z','start','cu','cd','cl','cr']){
+for(const n of ['a','b','x','y','l','r','l2','r2','z','start','cu','cd','cl','cr']){
   const e=$('p-'+n); e.addEventListener('pointerdown',v=>{v.preventDefault();e.setPointerCapture(v.pointerId);key(n,true)});
   for(const t of ['pointerup','pointercancel','lostpointercapture']) e.addEventListener(t,()=>key(n,false));
 }
 function setDirs(n){n.forEach((v,i)=>{if(v!==dirs[i]){dirs[i]=v;arms[i].classList.toggle('dn',!!v);sim(4+i,v)}})}
 const toDirs=(x,y)=>{const d=Math.hypot(x,y),k=.38*d;return d<.18?[0,0,0,0]:[+(y<-k),+(y>k),+(x<-k),+(x>k)]};
 function setStick(x,y){
-  $('nub').style.transform=`translate(${x*38}%,${y*38}%)`; if(!analog) return;
+  $('nub').style.transform=`translate(${x*38}%,${y*38}%)`; if(!analog) return setDirs(toDirs(x,y));
   const f=v=>Math.round(Math.max(0,v)*FULL); sim(16,f(x));sim(17,f(-x));sim(18,f(y));sim(19,f(-y));
 }
 function track(el,move,end){

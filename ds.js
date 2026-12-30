@@ -8,6 +8,34 @@ const DS=(()=>{
   };
   const conf=()=>{prefs.ds||={custom:false};return prefs.ds};
   const boxes=()=>{const k=portrait()?'p':'l';conf()[k]||=structuredClone(START[k]);return conf()[k]};
+  /* ---- ready-made layouts ---- */
+  const PRESETS={def:'Default',side:'Side by side',top:'Big top',bot:'Big bottom',only:'Top only',mine:'My own'};
+  function layout(kind,k){
+    const s=[innerWidth,innerHeight].sort((a,b)=>a-b), W=k==='p'?s[0]:s[1], H=k==='p'?s[1]:s[0];
+    const area=k==='p'?{x:0,y:.075,w:1,h:.455}:{x:0,y:0,w:1,h:1};   /* portrait leaves room for buttons */
+    const fit=(x,y,w,h,a)=>{const cw=w*area.w*W,ch=h*area.h*H,bw=Math.min(cw,ch*a),bh=bw/a;return {x:area.x+x*area.w+(cw-bw)/2/W,y:area.y+y*area.h+(ch-bh)/2/H,w:bw/W,h:bh/H}};
+    const T=5/3,B=4/3;
+    if(kind==='only') return {top:fit(0,0,1,1,T),bot:fit(.3,.7,.4,.3,B)};
+    if(kind==='side') return {top:fit(0,0,.55,1,T),bot:fit(.55,0,.45,1,B)};
+    if(k==='p') return kind==='top'?{top:fit(0,0,1,.66,T),bot:fit(0,.67,1,.33,B)}:{top:fit(0,0,1,.33,T),bot:fit(0,.34,1,.66,B)};
+    return kind==='top'?{top:fit(0,0,.72,1,T),bot:fit(.72,0,.28,1,B)}:{top:fit(0,0,.34,1,T),bot:fit(.34,0,.66,1,B)};
+  }
+  function choose(kind){
+    const C=conf(); C.kind=kind; C.custom=kind!=='def'; C.hide=kind==='only';
+    if(kind==='mine'){C.kind='mine'} else if(kind!=='def'){C.p=layout(kind,'p');C.l=layout(kind,'l')}
+    savePrefs(); if(running&&C.custom&&!canMirror) toast('This layout starts the next time you open the game.',4000);
+  }
+  function presetSelect(){
+    if(cur&&cur.core!=='3ds') return null;
+    const s=h('select',{},Object.entries(PRESETS).map(([v,n])=>h('option',{value:v,textContent:n})));
+    s.value=conf().custom?conf().kind||'mine':'def'; s.onchange=()=>choose(s.value); return h('label',{},'Screens',s);
+  }
+  function swap(){
+    const C=conf(); if(!C.custom) choose('bot'); else {
+      boxes(); for(const k of ['p','l']) if(C[k]) C[k]={top:C[k].bot,bot:C[k].top}; C.kind='mine'; C.hide=false; savePrefs();
+      if(running&&!canMirror) toast('Screens swap the next time you open the game.',4000);
+    }
+  }
   let raf=0, running=false, canMirror=false, seen=false, since=0;
   const src=()=>{try{return $('frame').contentDocument.querySelector('#game canvas')}catch(e){return null}};
   const custom=()=>running&&cur?.core==='3ds'&&conf().custom&&canMirror;
@@ -17,7 +45,7 @@ const DS=(()=>{
   function place(el,b){Object.assign(el.style,{left:b.x*100+'%',top:b.y*100+'%',width:b.w*100+'%',height:b.h*100+'%'})}
   function draw(){
     raf=requestAnimationFrame(draw);
-    const c=src(), on=custom(); playEl.classList.toggle('split',on); $('mir-top').hidden=$('mir-bot').hidden=!on;
+    const c=src(), on=custom(); playEl.classList.toggle('split',on); $('mir-top').hidden=!on; $('mir-bot').hidden=!on||!!conf().hide;
     if(!on||!c||!c.width) return;
     const p=picture(c.width,c.height), B=boxes();
     for(const n of ['top','bot']){
@@ -34,6 +62,7 @@ const DS=(()=>{
   }
   /* ---- the 3DS touchscreen ---- */
   function bottomRect(){
+    if(custom()&&conf().hide) return null;
     if(custom()) return $('mir-bot').getBoundingClientRect();
     const c=src(); if(!c) return null;
     const f=$('frame').getBoundingClientRect(), r=c.getBoundingClientRect(), b=part(picture(r.width,r.height),'bot');
@@ -60,7 +89,7 @@ const DS=(()=>{
   const fingers=new Map();
   function zone(x,y){
     const u=x/innerWidth, v=y/innerHeight, n64=cur.core==='n64';
-    if(v<.18) return u<.5?'l':'r';
+    if(v<.18) return ['3ds','psx'].includes(cur.core)?['l','l2','r2','r'][Math.min(3,Math.floor(u*4))]:u<.5?'l':'r';
     if(v>.86&&u>.3&&u<.7) return u<.5?'z':'start';
     if(u<.5) return 'move';
     if(v<.52) return u<.75?(n64?'cl':'y'):(n64?'cu':'x');
@@ -92,13 +121,16 @@ const DS=(()=>{
     const on=running&&prefs.control==='touch'; z.hidden=!on; applyPad();
     fingers.clear(); if(!on) return;
     const n64=cur.core==='n64';
-    $('guide-y').textContent=n64?'C ◀':'Y'; $('guide-x').textContent=n64?'C ▲':'X'; $('guide-z').textContent=n64?'Z':'Select';
+    for(const n of ['a','b','x','y']) $('guide-'+n).textContent=$('p-'+n).textContent;
+    const two=['3ds','psx'].includes(cur.core), t=n=>$('p-'+n).textContent;
+    $('guide-l').textContent=two?t('l')+'   |   '+t('l2'):'L'; $('guide-r').textContent=two?t('r2')+'   |   '+t('r'):'R';
+    if(n64){$('guide-y').textContent='C ◀';$('guide-x').textContent='C ▲'} $('guide-z').textContent=n64?'Z':'Select';
     if(showGuide!==false){z.classList.add('guide');clearTimeout(guideTimer);guideTimer=setTimeout(()=>z.classList.remove('guide'),4000)}
   }
 
   /* ---- layout editor ---- */
   function editor(){
-    const C=conf(), ed=$('edit'); C.custom=true; savePrefs();
+    const C=conf(), ed=$('edit'); C.custom=true; C.kind='mine'; C.hide=false; savePrefs();
     if(running&&!canMirror) toast('Save and quit, then start the game again to see your layout.',5000);
     let pickName='top';
     const B=boxes(), els={}, sliders={};
@@ -124,6 +156,6 @@ const DS=(()=>{
   return {
     start(){running=true;seen=false;since=performance.now();canMirror=!!window.KB_BOOT?.split;cancelAnimationFrame(raf);if(cur.core==='3ds')draw();controls()},
     stop(){running=false;cancelAnimationFrame(raf);playEl.classList.remove('split');$('mir-top').hidden=$('mir-bot').hidden=$('zones').hidden=$('edit').hidden=true;fingers.clear()},
-    editor,controls
+    editor,controls,presetSelect,swap
   };
 })();

@@ -54,9 +54,9 @@
 <div id="play" hidden>
   <iframe id="frame" title="Game" allow="fullscreen; gamepad; autoplay"></iframe>
   <canvas id="mir-top" class="mir" hidden></canvas><canvas id="mir-bot" class="mir" hidden></canvas>
-  <div id="zones" hidden><span>L</span><span>R</span><span>Move: drag</span><span id="guide-y">Y</span><span id="guide-x">X</span><span>B</span><span>A</span><span id="guide-z">Select</span><span>Start</span></div>
+  <div id="zones" hidden><span id="guide-l">L</span><span id="guide-r">R</span><span>Move: drag</span><span id="guide-y">Y</span><span id="guide-x">X</span><span id="guide-b">B</span><span id="guide-a">A</span><span id="guide-z">Select</span><span>Start</span></div>
   <div id="pad">
-    <button id="p-l" class="k t">L</button><button id="p-r" class="k t">R</button>
+    <button id="p-l" class="k t">L</button><button id="p-r" class="k t">R</button><button id="p-l2" class="k t">ZL</button><button id="p-r2" class="k t">ZR</button>
     <div id="left"><div id="stick" role="img" aria-label="Control stick"><div id="nub"></div></div>
       <div id="dpad" role="img" aria-label="Direction pad"><i></i><i></i><b></b><b></b><b></b><b></b></div></div>
     <div id="right">
@@ -76,6 +76,7 @@
 <script src="config.js"></script>
 <script src="lib/jszip.min.js"></script>
 <script src="switch.js"></script>
+<script src="disc.js"></script>
 <script src="app.js"></script>
 <script src="ds.js"></script>
 </body>

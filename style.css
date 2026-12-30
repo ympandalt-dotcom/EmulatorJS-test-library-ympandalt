@@ -97,7 +97,12 @@ body.playing{overflow:hidden}
 #mid .k{position:static;width:84px}
 /* pad without stick or C buttons sits lower */
 .pad2 #stick,.pad2 #c,.padn #p-x,.padn #p-y,.pad0 #p-x,.pad0 #p-y,.pad0 #p-l,.pad0 #p-r{display:none}
-.pad3 #c{display:none}
+.pad3 #c{width:calc(var(--u)*28)}.ps #c{display:none}
+#p-l2,#p-r2{display:none!important}
+.pad3 #p-l2,.pad3 #p-r2{display:grid!important;top:calc(8px + env(safe-area-inset-top));width:18%}
+.pad3 #p-l,.pad3 #p-r{width:18%}
+.pad3 #p-l2{left:calc(18% + 18px + env(safe-area-inset-left))}.pad3 #p-r2{right:calc(18% + 18px + env(safe-area-inset-right))}
+dialog a.link{display:grid;place-items:center;text-decoration:none;padding:0 8px}dialog a.go{color:#fff}dialog a.alt{color:var(--ink)}
 .pad2 #dpad{left:0;bottom:calc(var(--u)*4);width:calc(var(--u)*44)}
 #wait{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:18px;padding:24px;background:var(--cob);text-align:center;font-weight:500;font-size:18px}
 #waitart{width:min(300px,64vw)}#waitart .art{animation:bob 1.6s ease-in-out infinite alternate}

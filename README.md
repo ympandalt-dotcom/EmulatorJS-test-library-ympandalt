@@ -22,6 +22,12 @@ Tap **Add games**, then **Import file** or **From direct link**. A link works on
 
 Sync uses a private app folder in each player's own Drive.
 
+## PS1 and PS2
+
+PS1 plays inside Romik. Add `.chd`, `.pbp`, `.iso`, or a `.cue` together with all its `.bin` files (or a `.zip` of them). A BIOS from your own console is optional: Settings, then **PS1 BIOS**.
+
+PS2 discs are recognised and listed, but EmulatorJS has no PS2 core, so Romik opens [TabStationToo](https://github.com/TabStationToo/TabStationToo) or [Play!](https://github.com/jpd002/Play-) in a new tab, where you pick the disc again. Use Chrome or Edge on a computer.
+
 ## 3DS
 
 Add decrypted `.3ds`, `.cci`, `.cxi` or `.3dsx` files (`.cia` is not supported). The 3DS core is experimental and exists only in the pre-release EmulatorJS, so Romik uses the `nightly` channel for 3DS alone. It needs multi-threading: the first 3DS launch reloads the page once to turn that on. Use a fast computer with Chrome, Edge or Firefox.
