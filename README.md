@@ -1,4 +1,4 @@
-# Kilobrick
+# Romik
 
 A game library that runs in the browser. Tap a cover and the game opens full screen with EmulatorJS.
 
@@ -18,9 +18,13 @@ Tap **Add games** and pick game files, images, or a `.zip` with many of both. An
 2. Set up the consent screen and add yourself as a test user.
 3. Create an **OAuth client ID** of type **Web application**.
 4. Under **Authorized redirect URIs** add the site address above, including the final `/`.
-5. Paste the client ID into `config.js`. It is public, not a secret.
+5. The client ID goes in `config.js`. It is already filled in, and it is public, not a secret.
 
 Sync uses a private app folder in each player's own Drive.
+
+## Switch files
+
+`.nsp`, `.xci` and `.nro` files can be added to the library. Romik shows what is inside and any pictures stored openly in the file. They cannot be played: EmulatorJS has no Switch core and [Voland](https://github.com/voland-emu/Voland) cannot run games yet. Romik checks for a Voland release each time you open one.
 
 ## Speed
 

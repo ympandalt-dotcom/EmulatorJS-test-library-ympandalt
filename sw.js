@@ -1,7 +1,7 @@
 // Offline shell. With ?coi=1 it also adds the headers that let EmulatorJS use several CPU threads.
-const CACHE='kilobrick-1', COI=new URL(location).searchParams.has('coi');
+const CACHE='romik-1', COI=new URL(location).searchParams.has('coi');
 self.addEventListener('install',()=>self.skipWaiting());
-self.addEventListener('activate',e=>e.waitUntil(self.clients.claim()));
+self.addEventListener('activate',e=>e.waitUntil(caches.delete('kilobrick-1').then(()=>self.clients.claim())));
 self.addEventListener('fetch',e=>{
   const u=new URL(e.request.url);
   if(e.request.method!=='GET'||u.origin!==location.origin) return;

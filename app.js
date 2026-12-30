@@ -18,6 +18,7 @@ const SYS={
   segaMD:{name:'Mega Drive',ext:'md gen smd',pad:'4'}, segaMS:{name:'Master System',ext:'sms',pad:'0'},
   segaGG:{name:'Game Gear',ext:'gg',pad:'0'}, pce:{name:'PC Engine',ext:'pce',pad:'0'},
   ngp:{name:'Neo Pocket',ext:'ngp ngc',pad:'0'}, ws:{name:'WonderSwan',ext:'ws wsc',pad:'4'},
+  switch:{name:'Switch',ext:'nsp xci nro',pad:'4'},
   vb:{name:'Virtual Boy',ext:'vb',pad:'4'}, atari2600:{name:'Atari 2600',ext:'a26',pad:'0'}
 };
 const EXT={}; for(const [k,s] of Object.entries(SYS)) s.ext.split(' ').forEach(e=>EXT[e]=k);
@@ -122,7 +123,7 @@ dlg.addEventListener('click',e=>{if(e.target===dlg){const r=dlg.getBoundingClien
 const btn=(t,f,c='alt')=>h('button',{textContent:t,onclick:f,className:c});
 const pick=(accept,many)=>new Promise(ok=>{const i=h('input',{type:'file',multiple:!!many,accept:accept||''});i.onchange=()=>ok([...i.files]);i.click()});
 function sysSelect(g){
-  const s=h('select',{},h('option',{value:'',textContent:'Choose'}),Object.entries(SYS).map(([k,v])=>h('option',{value:k,textContent:v.name})));
+  const s=h('select',{},h('option',{value:'',textContent:'Choose'}),Object.entries(SYS).filter(([k])=>k!=='switch').map(([k,v])=>h('option',{value:k,textContent:v.name})));
   s.value=g.core||''; s.onchange=async()=>{g.core=s.value;await saveGame(g);render()}; return h('label',{},'System',s);
 }
 function details(g){
@@ -135,7 +136,7 @@ function details(g){
       g.hasProg&&btn(g.fav?'Unfavourite':'Favourite',async()=>{g.fav=!g.fav;await saveGame(g);render();details(g)}),
       btn('Change image',async()=>{const [f]=await pick('image/*');if(f){g.img=f;g.photo=true;await saveGame(g);render();details(g)}}),
       btn('Remove',async e=>{if(!sure){sure=true;e.target.textContent='Tap again to remove';return}await removeGame(g);dlg.close();render();toast('Removed')},'alt danger')),
-    h('label',{},'Name',name), g.pack?null:sysSelect(g),
+    h('label',{},'Name',name), g.pack||g.core==='switch'?null:sysSelect(g),
     g.pack&&h('p',{className:'note'},'Free homebrew, licence '+g.license+'. ',h('a',{href:g.source,target:'_blank',rel:'noopener',textContent:'Source and author'})));
 }
 async function removeGame(g){
@@ -172,17 +173,45 @@ async function sniff(blob,name){
 }
 async function addRom(blob,name,out){
   const core=await sniff(blob,name); if(!core&&extOf(name)!=='bin') return false;
+  if(core==='switch') return addSwitch(blob,name,out);
   const id=await idFor(blob), old=games.get(id);
   await put('roms',id,blob);
   const g=old&&!old.gone?old:{id,title:tidy(name),file:name.split('/').pop(),core:core||'',added:Date.now()};
   await saveGame(g); out.games.push([g,name]); return true;
+}
+/* Switch packages can be many gigabytes: keep the details and pictures, not the file. */
+async function addSwitch(f,name,out){
+  toast('Reading '+name.split('/').pop(),60000);
+  const r=await SwitchFile.read(f); if(!r.kind) return false;
+  const id='sw'+(await idFor(f.slice(0,1048576)))+f.size.toString(36), old=games.get(id);
+  const g=old&&!old.gone?old:{id,title:r.title||tidy(name),by:r.by,file:name.split('/').pop(),core:'switch',added:Date.now()};
+  Object.assign(g,{shots:r.pics,sw:{kind:r.kind,size:f.size,count:r.files.length,locked:r.locked,cut:!!r.cut}});
+  if(!g.img&&r.pics[0]){g.img=r.pics[0];g.photo=true}
+  await saveGame(g); out.games.push([g,name]); out.sw=g; return true;
+}
+const gb=n=>n>=1e9?(n/1e9).toFixed(1)+' GB':n>=1e6?Math.round(n/1e6)+' MB':Math.max(1,Math.round(n/1e3))+' KB';
+/* Opening a Switch game: check every route and say plainly what each one can do. */
+async function trySwitch(g){
+  const s=g.sw||{}, list=h('ul',{className:'steps'}), pics=h('div',{className:'pics'}), end=h('p',{textContent:'Checking every way to run it'});
+  for(const b of g.shots||[]){const u=URL.createObjectURL(b),i=h('img',{src:u,alt:'Picture from this game file'}),p=h('button',{onclick:async()=>{g.img=b;g.photo=true;await saveGame(g);render();toast('Set as cover')}},i);p.setAttribute('aria-label','Use this picture as the cover');i.onload=()=>URL.revokeObjectURL(u);pics.append(p)}
+  show(h('h2',{textContent:g.title}),end,list,pics,h('div',{className:'row'},btn('Options',()=>details(g)),btn('Close',()=>dlg.close(),'go')));
+  const step=(ok,t,d)=>list.append(h('li',{className:ok?'ok':'no'},h('b',{textContent:t}),h('span',{textContent:d})));
+  step(!s.cut,'Open the '+(s.kind||'Switch')+' file',s.cut?'Part of the file is missing. Copy it again.':s.count+(s.count===1?' file':' files')+' inside, '+gb(s.size||0));
+  step(!!g.shots?.length,'Find pictures',g.shots?.length?g.shots.length+' found. Tap one to use it as the cover.':'None are stored openly in this file. Add your own from Options.');
+  step(s.locked===false,'Read the game code',s.locked===false?'Not encrypted':s.locked?'Encrypted. Romik does not unlock it.':'No game code found');
+  step(false,'EmulatorJS','It has no Switch emulator.');
+  let found=null;
+  try{const r=await fetch('https://api.github.com/repos/voland-emu/Voland/releases?per_page=1');if(r.ok)found=(await r.json())[0]||false}catch(e){}
+  step(!!found,'Voland',found?'Release '+found.tag_name+' is out. Check its page to see if it runs games.':found===false?'No release yet, so there is nothing to run the game with.':'Could not check for a release just now.');
+  list.lastChild.append(h('a',{href:'https://github.com/voland-emu/Voland',target:'_blank',rel:'noopener',textContent:'Open Voland'}));
+  end.textContent='No browser emulator can play this yet. It stays in your library, and Romik checks Voland again each time you open it.';
 }
 async function readFile(f,name,out,depth=0){
   const e=extOf(name);
   if(IMG[e]) return out.images.push([new Blob([f],{type:IMG[e]}),name]);
   if(e==='zip'){
     let z; try{z=await JSZip.loadAsync(f)}catch(x){return out.bad.push(name)}
-    if(z.file('kilobrick.json')) return importBackup(z,out);
+    if(z.file('romik.json')||z.file('kilobrick.json')) return importBackup(z,out);
     for(const it of Object.values(z.files)){
       const x=extOf(it.name);
       if(it.dir||/__MACOSX|(^|\/)\./.test(it.name)||!(EXT[x]||IMG[x]||x==='bin'||x==='zip'&&depth<1)) continue;
@@ -211,7 +240,7 @@ async function addFiles(files){
   const s=[]; if(out.games.length)s.push(out.games.length+(out.games.length>1?' games added':' game added')); if(used)s.push(used+(used>1?' covers set':' cover set')); if(out.restored)s.push(out.restored+' restored');
   if(out.bad.length)s.push(out.bad.length+' not recognised'); if(out.images.length>used)s.push((out.images.length-used)+' images matched no game');
   toast(s.join(', ')||'No games found in that file',4000);
-  const ask=out.games.map(x=>x[0]).find(g=>!g.core); if(ask) details(ask);
+  const ask=out.games.map(x=>x[0]).find(g=>!g.core); if(ask) details(ask); else if(out.sw) trySwitch(out.sw);
 }
 $('add').onclick=()=>$('file').click();
 $('file').onchange=e=>{const f=[...e.target.files];e.target.value='';if(dlg.open)dlg.close();addFiles(f)};
@@ -222,11 +251,11 @@ addEventListener('dragover',e=>e.preventDefault());
 addEventListener('drop',e=>{e.preventDefault();drag=0;$('drop').hidden=true;addFiles([...e.dataTransfer.files])});
 
 /* ================= backup zip ================= */
-const plain=g=>{const {img,cover,rom,by,license,source,...m}=g;return m};
+const plain=g=>{const {img,shots,cover,rom,by,license,source,...m}=g;if(g.core==='switch'&&by)m.by=by;return m};
 async function exportAll(){
   toast('Building backup',60000);
   const z=new JSZip(), list=[...games.values()].filter(g=>g.t);
-  z.file('kilobrick.json',JSON.stringify({v:1,games:list.map(plain)}));
+  z.file('romik.json',JSON.stringify({v:1,games:list.map(plain)}));
   for(const g of list){
     if(g.gone) continue;
     if(g.img) z.file('covers/'+g.id.replace(':','_'),g.img);
@@ -234,10 +263,10 @@ async function exportAll(){
     const p=await get('prog',g.id); if(p){z.file('progress/'+g.id.replace(':','_')+'.state',p.state);if(p.sav)z.file('progress/'+g.id.replace(':','_')+'.sav',p.sav)}
   }
   const u=URL.createObjectURL(await z.generateAsync({type:'blob',compression:'DEFLATE',compressionOptions:{level:3}}));
-  h('a',{href:u,download:'kilobrick-backup.zip'}).click(); setTimeout(()=>URL.revokeObjectURL(u),6e4); toast('Backup downloaded');
+  h('a',{href:u,download:'romik-backup.zip'}).click(); setTimeout(()=>URL.revokeObjectURL(u),6e4); toast('Backup downloaded');
 }
 async function importBackup(z,out){
-  const list=JSON.parse(await z.file('kilobrick.json').async('string')).games;
+  const list=JSON.parse(await (z.file('romik.json')||z.file('kilobrick.json')).async('string')).games;
   for(const m of list){
     if(typeof m.id!=='string') continue;
     const k=m.id.replace(':','_'), old=games.get(m.id); if(old&&(old.t||0)>=(m.t||0)&&!old.gone) continue;
@@ -264,6 +293,7 @@ function goFull(){
 async function play(g,startOver=false){
   if(cur) return;
   if(!g.core) return details(g);
+  if(g.core==='switch') return trySwitch(g);
   goFull();                                        /* must happen inside the tap */
   cur=g; fresh=startOver; emu=null; document.body.classList.add('playing'); playEl.hidden=false; $('wait').hidden=false; $('waitback').hidden=true;
   $('waitart').replaceChildren(art(g)); $('waittext').textContent='Starting '+g.title; dressPad(g.core); applyPad();
@@ -393,6 +423,10 @@ async function api(url,o={}){
   const r=await fetch(url,{...o,headers:{Authorization:'Bearer '+token(),...o.headers}});
   if(r.status===401){sessionStorage.removeItem('kb-token');label()} if(!r.ok) throw Error('Google '+r.status); return r;
 }
+/* ---- sign-up page ---- */
+function gate(on){$('gate').hidden=!on;$('lib').inert=on;if(on){$('gatehead').textContent=me?'Welcome back to Romik':'Sign up to Romik';$('gatego').focus({preventScroll:true})}}
+$('gatego').onclick=()=>clientId()?signIn():(gate(false),account());
+$('gateskip').onclick=()=>{localStorage.setItem('kb-guest','1');gate(false)};
 let me=JSON.parse(localStorage.getItem('kb-me')||'null');
 function label(){$('account').textContent=token()?(me?.name||'Signed in'):me?'Sign in again':'Sign in'}
 function account(){
@@ -403,7 +437,7 @@ function account(){
       h('label',{},'Client ID',i),h('div',{className:'row'},btn('Not now',()=>dlg.close()),btn('Save',()=>{const v=i.value.trim();if(!/\.apps\.googleusercontent\.com$/.test(v))return toast('That does not look like a client ID');prefs.clientId=v;savePrefs();account()},'go')),
       h('p',{className:'note',textContent:'Without it, everything still saves on this device.'}));
   }
-  if(!token()) return show(h('h2',{textContent:'Sign in with Google'}),h('p',{textContent:'Your library, images and progress sync to a private folder in your own Google Drive. Kilobrick cannot see your other files.'}),h('div',{className:'row'},btn('Not now',()=>dlg.close()),btn('Continue',signIn,'go')));
+  if(!token()) return gate(true);
   const c=h('input',{type:'checkbox',checked:prefs.syncRoms}); c.onchange=()=>{prefs.syncRoms=c.checked;savePrefs()};
   show(h('h2',{textContent:me?.name||'Signed in'}),h('p',{textContent:me?.email||''}),h('label',{},'Sync my game files too',c),
     h('div',{className:'row'},btn('Sync now',()=>{dlg.close();sync()},'go wide'),btn('Sign out',()=>{const t=token();sessionStorage.removeItem('kb-token');localStorage.removeItem('kb-me');me=null;if(t)fetch('https://oauth2.googleapis.com/revoke?token='+encodeURIComponent(t),{method:'POST',mode:'no-cors'}).catch(()=>{});label();dlg.close();toast('Signed out. Your games stay on this device.')},'alt wide')));
@@ -455,7 +489,7 @@ async function threads(){
 (async()=>{
   const back=catchToken(); label();
   try{await loadLibrary()}catch(e){toast('This browser is blocking storage, so games cannot be kept.',6000)}
-  render();
+  render(); if(!back&&!token()&&!me&&!localStorage.getItem('kb-guest')) gate(true);
   if('serviceWorker' in navigator&&location.protocol.startsWith('http')) navigator.serviceWorker.register(prefs.threads?'sw.js?coi=1':'sw.js').catch(()=>{});
   if(back){try{me=await (await api('https://www.googleapis.com/oauth2/v3/userinfo')).json();me={name:me.name,email:me.email};localStorage.setItem('kb-me',JSON.stringify(me))}catch(e){}label();toast('Signed in')}
   if(token()) sync(!back);
