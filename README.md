@@ -10,7 +10,7 @@ A game library that runs in the browser. Tap a cover and the game opens full scr
 
 ## Add games
 
-Tap **Add games** and pick game files, images, or a `.zip` with many of both. An image with the same name as a game becomes its cover. Files stay in your browser and are never put in this repository. Only add games you have the right to use.
+Tap **Add games**, then **Import file** or **From direct link**. A link works only if its site allows other pages to download from it (CORS); GitHub file links do. Pick game files, images, or a `.zip` with many of both. An image with the same name as a game becomes its cover. Files stay in your browser and are never put in this repository. Only add games you have the right to use.
 
 ## Google sign-in
 

@@ -256,7 +256,57 @@ async function addFiles(files){
   toast(s.join(', ')||'No games found in that file',4000);
   const ask=out.games.map(x=>x[0]).find(g=>!g.core); if(ask) details(ask); else if(out.sw) trySwitch(out.sw);
 }
-$('add').onclick=()=>$('file').click();
+/* ---- choose where a game comes from ---- */
+function addMenu(){
+  show(h('h2',{textContent:'Add games'}),h('p',{textContent:'Pick game files, images or a .zip, or paste a direct link to one.'}),
+    h('div',{className:'row'},btn('Import file',()=>$('file').click(),'go wide'),btn('From direct link',linkMenu,'alt wide')));
+}
+/* A GitHub file page is not the file itself, so point at the file. */
+function directUrl(t){
+  let u; try{u=new URL(t.trim())}catch(e){return null}
+  if(u.protocol!=='https:'||u.username) return null;
+  const m=u.hostname==='github.com'&&u.pathname.match(/^\/([^/]+)\/([^/]+)\/(?:blob|raw)\/(.+)$/);
+  return m?new URL('https://raw.githubusercontent.com/'+m.slice(1).join('/')):u;
+}
+function linkName(r,u){
+  const c=r.headers.get('Content-Disposition')||'', m=c.match(/filename\*=UTF-8''([^;]+)/i)||c.match(/filename="?([^";]+)/i);
+  let n=m?m[1]:(new URL(r.url||u).pathname.split('/').pop()||u.pathname.split('/').pop());
+  try{n=decodeURIComponent(n)}catch(e){} return n.split(/[\\/]/).pop()||'game';
+}
+async function download(u,signal,tell){
+  const r=await fetch(u,{signal,credentials:'omit',referrerPolicy:'no-referrer'});
+  if(!r.ok) throw Object.assign(Error(),{say:r.status===404?'There is no file at that link.':'The site refused the download (error '+r.status+').'});
+  if(/text\/html/i.test(r.headers.get('Content-Type')||'')) throw Object.assign(Error(),{say:'That link opens a web page, not a file. Copy the link of the download itself.'});
+  const total=+r.headers.get('Content-Length')||0, rd=r.body.getReader(); let got=0, part=[], size=0, blobs=[];
+  for(;;){
+    const {done,value}=await rd.read(); if(done) break;
+    part.push(value); size+=value.length; got+=value.length;
+    if(size>16777216){blobs.push(new Blob(part));part=[];size=0}
+    tell(got,total);
+  }
+  return new File([...blobs,...part],linkName(r,u));
+}
+function linkMenu(){
+  const i=h('input',{type:'url',id:'link',placeholder:'https://…',autocomplete:'off'}), say=h('p',{className:'note',role:'status',textContent:'The link must start with https and end in the file. Only add games you have the right to use.'});
+  let stop=null; const get=btn('Download',go,'go');
+  i.setAttribute('aria-label','Direct link'); say.setAttribute('role','status');
+  async function go(){
+    if(stop) return; const u=directUrl(i.value);
+    if(!u) return say.textContent='That is not a full https link.';
+    const ctl=stop=new AbortController(); get.disabled=true; say.textContent='Connecting';
+    const quit=()=>ctl.abort(); dlg.addEventListener('close',quit,{once:true});
+    try{
+      const f=await download(u,ctl.signal,(n,t)=>say.textContent=t>=n?'Downloading '+Math.floor(n/t*100)+'% of '+gb(t):'Downloaded '+gb(n));
+      dlg.removeEventListener('close',quit); dlg.close(); await addFiles([f]);
+    }catch(e){
+      dlg.removeEventListener('close',quit); if(ctl.signal.aborted) return;
+      say.replaceChildren(e.say||'That site does not let other pages download its files, or you are offline. ',e.say?'':h('a',{href:u.href,target:'_blank',rel:'noopener noreferrer',textContent:'Download it yourself'}),e.say?'':', then use Import file.');
+    }finally{stop=null;get.disabled=false}
+  }
+  i.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();go()}};
+  show(h('h2',{textContent:'Add from a link'}),i,say,h('div',{className:'row'},btn('Back',()=>{stop?.abort();addMenu()}),get)); i.focus();
+}
+$('add').onclick=addMenu;
 $('file').onchange=e=>{const f=[...e.target.files];e.target.value='';if(dlg.open)dlg.close();addFiles(f)};
 let drag=0; const files=e=>[...(e.dataTransfer?.types||[])].includes('Files');
 addEventListener('dragenter',e=>{if(files(e)){drag++;$('drop').hidden=false}});
