@@ -306,6 +306,7 @@ function goFull(){
 }
 /* 3DS needs several CPU threads, which a browser allows only after a special reload. */
 let sure3ds=false;
+const APPLE_TOUCH=/iPad|iPhone/.test(navigator.userAgent)||(/Macintosh/.test(navigator.userAgent)&&navigator.maxTouchPoints>1);
 function ready3ds(g,startOver){
   const go=()=>{sure3ds=true;dlg.close();play(g,startOver)}, back=btn('Back',()=>dlg.close());
   if(!window.crossOriginIsolated){
@@ -318,6 +319,10 @@ function ready3ds(g,startOver){
       sessionStorage.removeItem('kb-iso-tried');
       show(h('h2',{textContent:'This browser can’t run 3DS'}),h('p',{textContent:'Multi-threading did not switch on. Close this tab, open Romik again and retry. If it still fails, use a computer.'}),h('div',{className:'row'},btn('Back',()=>dlg.close(),'go wide')));
     } else { sessionStorage.setItem('kb-iso-tried','1'); sessionStorage.setItem('kb-next',JSON.stringify([g.id,startOver])); isolate() }
+    return false;
+  }
+  if(APPLE_TOUCH){
+    show(h('h2',{textContent:'3DS will probably crash here'}),h('p',{textContent:'iPads and iPhones limit how much memory a web page can use, and 3DS games can need more than that. A computer is the better place for them.'}),h('div',{className:'row'},back,btn('Try anyway',go,'go')));
     return false;
   }
   if(g.locked){
