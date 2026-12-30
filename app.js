@@ -1,5 +1,7 @@
 'use strict';
 const CDN='https://cdn.emulatorjs.org/stable/data/';
+/* 3DS is only in the pre-release EmulatorJS, so only 3DS games use it. */
+const CDN_NEXT='https://cdn.emulatorjs.org/nightly/data/';
 const $=id=>document.getElementById(id);
 /* Build DOM safely: text is always text, never markup. */
 function h(tag,props={},...kids){
@@ -18,6 +20,7 @@ const SYS={
   segaMD:{name:'Mega Drive',ext:'md gen smd',pad:'4'}, segaMS:{name:'Master System',ext:'sms',pad:'0'},
   segaGG:{name:'Game Gear',ext:'gg',pad:'0'}, pce:{name:'PC Engine',ext:'pce',pad:'0'},
   ngp:{name:'Neo Pocket',ext:'ngp ngc',pad:'0'}, ws:{name:'WonderSwan',ext:'ws wsc',pad:'4'},
+  '3ds':{name:'3DS',ext:'3ds cci cxi 3dsx zcci zcxi z3dsx',pad:'3'},
   switch:{name:'Switch',ext:'nsp xci nro',pad:'4'},
   vb:{name:'Virtual Boy',ext:'vb',pad:'4'}, atari2600:{name:'Atari 2600',ext:'a26',pad:'0'}
 };
@@ -162,6 +165,8 @@ $('settings').onclick=settings;
 /* ================= adding games ================= */
 const MAX=600*1024*1024;
 async function idFor(blob){
+  /* very large files: fingerprint both ends and the size, so they never load into memory whole */
+  if(blob.size>268435456) return 'big'+blob.size.toString(36)+await idFor(new Blob([blob.slice(0,1048576),blob.slice(-1048576)]));
   if(!crypto.subtle) return 'f'+hash(blob.size+String.fromCharCode(...new Uint8Array(await blob.slice(0,4096).arrayBuffer()))).toString(16);
   return [...new Uint8Array(await crypto.subtle.digest('SHA-1',await blob.arrayBuffer()))].map(v=>v.toString(16).padStart(2,'0')).join('');
 }
@@ -171,12 +176,19 @@ async function sniff(blob,name){
   if(m==='4e45531a') return 'nes';
   return EXT[extOf(name)]||null;
 }
+/* A 3DS cartridge header says whether its contents are encrypted. Read only, nothing is unlocked. */
+async function locked3ds(f){
+  const at=async o=>new DataView(await f.slice(o,o+0x200).arrayBuffer()), mg=v=>v.byteLength<0x200?'':String.fromCharCode(...new Uint8Array(v.buffer,0x100,4));
+  let v=await at(0); if(mg(v)==='NCSD') v=await at(v.getUint32(0x120,true)*0x200);
+  return mg(v)==='NCCH'&&!(v.getUint8(0x18F)&4);
+}
 async function addRom(blob,name,out){
   const core=await sniff(blob,name); if(!core&&extOf(name)!=='bin') return false;
   if(core==='switch') return addSwitch(blob,name,out);
   const id=await idFor(blob), old=games.get(id);
   await put('roms',id,blob);
   const g=old&&!old.gone?old:{id,title:tidy(name),file:name.split('/').pop(),core:core||'',added:Date.now()};
+  if(core==='3ds') g.locked=await locked3ds(blob);
   await saveGame(g); out.games.push([g,name]); return true;
 }
 /* Switch packages can be many gigabytes: keep the details and pictures, not the file. */
@@ -221,6 +233,7 @@ async function readFile(f,name,out,depth=0){
     }
     return;
   }
+  if(e==='cia'){toast('.cia is an installer, not a game Romik can start. Use .3ds or .cci.',6000);return out.cia=true}
   if(!await addRom(f,name,out)) out.bad.push(name);
 }
 async function addFiles(files){
@@ -239,6 +252,7 @@ async function addFiles(files){
   render();
   const s=[]; if(out.games.length)s.push(out.games.length+(out.games.length>1?' games added':' game added')); if(used)s.push(used+(used>1?' covers set':' cover set')); if(out.restored)s.push(out.restored+' restored');
   if(out.bad.length)s.push(out.bad.length+' not recognised'); if(out.images.length>used)s.push((out.images.length-used)+' images matched no game');
+  if(out.cia&&!s.length) return;
   toast(s.join(', ')||'No games found in that file',4000);
   const ask=out.games.map(x=>x[0]).find(g=>!g.core); if(ask) details(ask); else if(out.sw) trySwitch(out.sw);
 }
@@ -290,10 +304,38 @@ function goFull(){
   const e=document.documentElement, f=e.requestFullscreen||e.webkitRequestFullscreen;
   try{f&&Promise.resolve(f.call(e,{navigationUI:'hide'})).catch(()=>{})}catch(x){}
 }
+/* 3DS needs several CPU threads, which a browser allows only after a special reload. */
+let sure3ds=false;
+function ready3ds(g,startOver){
+  const go=()=>{sure3ds=true;dlg.close();play(g,startOver)}, back=btn('Back',()=>dlg.close());
+  if(!window.crossOriginIsolated){
+    if(sessionStorage.getItem('kb-iso-tried')){
+      sessionStorage.removeItem('kb-iso-tried');
+      show(h('h2',{textContent:'This browser can’t run 3DS'}),h('p',{textContent:'It doesn’t allow the multi-threading that 3DS needs. Try Chrome, Edge or Firefox on a computer.'}),h('div',{className:'row'},btn('Back',()=>dlg.close(),'go wide')));
+    } else { sessionStorage.setItem('kb-iso-tried','1'); sessionStorage.setItem('kb-next',JSON.stringify([g.id,startOver])); isolate() }
+    return false;
+  }
+  if(g.locked){
+    show(h('h2',{textContent:'This game looks encrypted'}),h('p',{textContent:'The 3DS emulator only runs decrypted games, so this one will probably not start.'}),h('div',{className:'row'},back,btn('Try anyway',go,'go')));
+    return false;
+  }
+  return true;
+}
+async function isolate(){
+  if(!('serviceWorker' in navigator)) return toast('3DS needs the site to be online, on https');
+  toast('Turning on 3DS mode',8000); prefs.iso=true; savePrefs();
+  try{
+    const r=await navigator.serviceWorker.register('sw.js?coi=1'), w=r.installing||r.waiting;
+    if(w) await new Promise(ok=>{const c=()=>{if(w.state==='activated'||w.state==='redundant')ok()};w.addEventListener('statechange',c);c();setTimeout(ok,5000)});
+    location.reload();
+  }catch(e){toast('3DS mode could not be turned on here')}
+}
 async function play(g,startOver=false){
   if(cur) return;
   if(!g.core) return details(g);
   if(g.core==='switch') return trySwitch(g);
+  if(g.core==='3ds'&&!sure3ds&&!ready3ds(g,startOver)) return;
+  sure3ds=false;
   goFull();                                        /* must happen inside the tap */
   cur=g; fresh=startOver; emu=null; document.body.classList.add('playing'); playEl.hidden=false; $('wait').hidden=false; $('waitback').hidden=true;
   $('waitart').replaceChildren(art(g)); $('waittext').textContent='Starting '+g.title; dressPad(g.core); applyPad();
@@ -301,7 +343,7 @@ async function play(g,startOver=false){
   let blob; try{blob=await romOf(g)}catch(e){}
   if(cur!==g) return;
   if(!blob) return failed('The game file is not on this device. Add it again, or sign in and sync.');
-  window.KB_BOOT={blob,core:g.core,file:g.pack?g.rom.split('/').pop():(g.file||g.title+'.'+SYS[g.core].ext.split(' ')[0]),name:g.id.replace(':','-'),cdn:CDN,volume:prefs.volume,
+  window.KB_BOOT={blob,core:g.core,file:g.pack?g.rom.split('/').pop():(g.file||g.title+'.'+SYS[g.core].ext.split(' ')[0]),name:g.id.replace(':','-'),cdn:g.core==='3ds'?CDN_NEXT:CDN,threads:g.core==='3ds'||prefs.threads,volume:prefs.volume,
     options:{...(g.core==='n64'?OPTIONS[prefs.speed]:{}),...(prefs.fps?{fps:'show'}:{})},started,failed,pause:pauseMenu};
   $('frame').contentWindow.location.replace('play.html');   /* replace: Back leaves the game */
   setTimeout(()=>{if(cur===g&&!emu){$('waittext').textContent='Still loading. The first start downloads the emulator.';$('waitback').hidden=false}},9000);
@@ -312,7 +354,7 @@ async function started(e){
   const p=await get('prog',g.id);
   if(p&&!fresh) setTimeout(()=>{try{emu.gameManager.loadState(new Uint8Array(p.state));toast('Picked up where you left off')}catch(x){toast('The saved spot could not be loaded')}finally{$('wait').hidden=true}},500);
   else $('wait').hidden=true;
-  focusGame(); wake(); poke(); keepAwake(); clearInterval(autosave); autosave=setInterval(()=>{if(!dlg.open)save(true)},180000);
+  focusGame(); wake(); poke(); keepAwake(); clearInterval(autosave); if(g.core!=='3ds') autosave=setInterval(()=>{if(!dlg.open)save(true)},180000);
 }
 const focusGame=()=>{try{$('frame').contentWindow.focus()}catch(e){}};
 function keepAwake(){navigator.wakeLock?.request('screen').then(l=>lock=l).catch(()=>{})}
@@ -367,9 +409,10 @@ const MAPS={n:{a:0,b:1,z:12,cu:23,cd:22,cl:21,cr:20},x:{a:8,b:0,x:9,y:1,z:2}}, h
 let map=MAPS.n, analog=true; const FULL=0x7fff, dirs=[0,0,0,0], arms=[...document.querySelectorAll('#dpad b')];
 const sim=(i,v)=>{if(emu&&i!==undefined)try{emu.gameManager.simulateInput(0,i,v)}catch(e){}};
 function dressPad(core){
-  const p=SYS[core].pad; analog=p==='n'; map={start:3,l:10,r:11,...(analog?MAPS.n:MAPS.x)};
-  playEl.classList.remove('pad2','padn','pad0'); if(analog) playEl.classList.add('padn'); else{playEl.classList.add('pad2');if(p==='0'&&core!=='gba')playEl.classList.add('pad0')}
-  $('p-x').hidden=$('p-y').hidden=core==='gba'; $('p-z').textContent=analog?'Z':'Select';
+  const p=SYS[core].pad, n=p==='n'; analog=n||p==='3'; map={start:3,l:10,r:11,...(n?MAPS.n:MAPS.x)};
+  playEl.classList.toggle('pad3',p==='3'); playEl.classList.toggle('dual',core==='3ds'||core==='nds');
+  playEl.classList.remove('pad2','padn','pad0'); if(n) playEl.classList.add('padn'); else if(p!=='3'){playEl.classList.add('pad2');if(p==='0'&&core!=='gba')playEl.classList.add('pad0')}
+  $('p-x').hidden=$('p-y').hidden=core==='gba'; $('p-z').textContent=n?'Z':'Select';
 }
 const hasPadGamepad=()=>[...(navigator.getGamepads?.()||[])].some(Boolean);
 const padHidden=()=>prefs.pad==='off'||hasPadGamepad()||(prefs.pad==='auto'&&!matchMedia('(any-pointer:coarse)').matches);
@@ -472,7 +515,7 @@ async function sync(quiet){
       else{
         if(rp&&rp.t>(p?.t||0)){const z=await JSZip.loadAsync(await down(rp));await put('prog',g.id,{t:rp.t,state:await z.file('state').async('uint8array'),sav:z.file('sav')?await z.file('sav').async('uint8array'):null});g.hasProg=true;await saveGame(g,false)}
         else if(p&&p.t>(rp?.t||0)){const z=new JSZip();z.file('state',p.state);if(p.sav)z.file('sav',p.sav);await upload(rp,'prog:'+g.id,p.t,await z.generateAsync({type:'blob',compression:'DEFLATE'}))}
-        if(!g.pack&&prefs.syncRoms){const r=await get('roms',g.id);if(r&&!rr)await upload(null,'rom:'+g.id,g.t,r);else if(!r&&rr)await put('roms',g.id,await down(rr))}
+        if(!g.pack&&prefs.syncRoms){const r=await get('roms',g.id);if(r&&!rr&&r.size<536870912)await upload(null,'rom:'+g.id,g.t,r);else if(!r&&rr)await put('roms',g.id,await down(rr))}
       }
       if(g.t>(rm?.t||0)) await upload(rm,'meta:'+g.id,g.t,new Blob([JSON.stringify({...plain(g),img:g.img?await b64(g.img):null})]));
     }
@@ -484,13 +527,18 @@ async function sync(quiet){
 /* ================= threads, offline, start ================= */
 async function threads(){
   if(!('serviceWorker' in navigator)) return toast('This browser cannot do that');
-  await navigator.serviceWorker.register(prefs.threads?'sw.js?coi=1':'sw.js'); toast('Reloading'); setTimeout(()=>location.reload(),900);
+  await navigator.serviceWorker.register(prefs.threads||prefs.iso?'sw.js?coi=1':'sw.js'); toast('Reloading'); setTimeout(()=>location.reload(),900);
 }
 (async()=>{
   const back=catchToken(); label();
   try{await loadLibrary()}catch(e){toast('This browser is blocking storage, so games cannot be kept.',6000)}
   render(); if(!back&&!token()&&!me&&!localStorage.getItem('kb-guest')) gate(true);
-  if('serviceWorker' in navigator&&location.protocol.startsWith('http')) navigator.serviceWorker.register(prefs.threads?'sw.js?coi=1':'sw.js').catch(()=>{});
+  if('serviceWorker' in navigator&&location.protocol.startsWith('http')) navigator.serviceWorker.register(prefs.threads||prefs.iso?'sw.js?coi=1':'sw.js').catch(()=>{});
   if(back){try{me=await (await api('https://www.googleapis.com/oauth2/v3/userinfo')).json();me={name:me.name,email:me.email};localStorage.setItem('kb-me',JSON.stringify(me))}catch(e){}label();toast('Signed in')}
   if(token()) sync(!back);
+  /* back from the 3DS reload: one tap is needed again to go full screen */
+  const next=JSON.parse(sessionStorage.getItem('kb-next')||'null'); sessionStorage.removeItem('kb-next');
+  const g=next&&games.get(next[0]);
+  if(g&&window.crossOriginIsolated){sessionStorage.removeItem('kb-iso-tried');show(art(g),h('h2',{textContent:'3DS mode is on'}),h('p',{textContent:'Ready to start '+g.title+'.'}),h('div',{className:'row'},btn('Play',()=>{dlg.close();play(g,next[1])},'go wide')))}
+  else if(g) ready3ds(g,next[1]);
 })();

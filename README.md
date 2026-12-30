@@ -22,6 +22,10 @@ Tap **Add games** and pick game files, images, or a `.zip` with many of both. An
 
 Sync uses a private app folder in each player's own Drive.
 
+## 3DS
+
+Add decrypted `.3ds`, `.cci`, `.cxi` or `.3dsx` files (`.cia` is not supported). The 3DS core is experimental and exists only in the pre-release EmulatorJS, so Romik uses the `nightly` channel for 3DS alone. It needs multi-threading: the first 3DS launch reloads the page once to turn that on. Use a fast computer with Chrome, Edge or Firefox.
+
 ## Switch files
 
 `.nsp`, `.xci` and `.nro` files can be added to the library. Romik shows what is inside and any pictures stored openly in the file. They cannot be played: EmulatorJS has no Switch core and [Voland](https://github.com/voland-emu/Voland) cannot run games yet. Romik checks for a Voland release each time you open one.

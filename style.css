@@ -95,6 +95,7 @@ body.playing{overflow:hidden}
 #mid .k{position:static;width:84px}
 /* pad without stick or C buttons sits lower */
 .pad2 #stick,.pad2 #c,.padn #p-x,.padn #p-y,.pad0 #p-x,.pad0 #p-y,.pad0 #p-l,.pad0 #p-r{display:none}
+.pad3 #c{display:none}
 .pad2 #dpad{left:0;bottom:calc(var(--u)*4);width:calc(var(--u)*44)}
 #wait{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:18px;padding:24px;background:var(--cob);text-align:center;font-weight:500;font-size:18px}
 #waitart{width:min(300px,64vw)}#waitart .art{animation:bob 1.6s ease-in-out infinite alternate}
@@ -102,6 +103,8 @@ body.playing{overflow:hidden}
 @media (orientation:portrait){
   #play:not(.nopad) #frame{inset:calc(60px + env(safe-area-inset-top)) 0 auto;height:min(80vw,46dvh)}
   #play:not(.nopad) #pad{opacity:1;--u:min(.52dvh,.92dvw)}
+  #play.dual:not(.nopad) #frame{height:min(120vw,calc(100dvh - 60px - 48dvh - 76px - env(safe-area-inset-top) - env(safe-area-inset-bottom)))}
+  #play.dual:not(.nopad) #pad{--u:min(.56dvh,.92dvw)}
   #mid{bottom:calc(14px + env(safe-area-inset-bottom))}
   #left,#right{bottom:calc(76px + env(safe-area-inset-bottom))}
 }
