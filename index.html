@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Kilobrick</title>
+<meta name="theme-color" content="#ffc93c">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="icon-192.png"><link rel="apple-touch-icon" href="icon-192.png">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;500;700;900&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="lib">
+  <header>
+    <strong class="logo">Kilobrick</strong>
+    <button id="account" class="pill">Sign in</button>
+    <button id="settings" class="pill">Settings</button>
+  </header>
+  <section id="hero"></section>
+  <main>
+    <div class="tools">
+      <input id="q" type="search" placeholder="Search games" aria-label="Search games" autocomplete="off">
+      <button id="add" class="go">Add games</button>
+      <input id="file" type="file" multiple hidden aria-label="Game files, zips and images">
+    </div>
+    <nav id="chips" aria-label="Filter"></nav>
+    <div id="grid"></div>
+    <p id="none" hidden></p>
+  </main>
+</div>
+
+<div id="play" hidden>
+  <iframe id="frame" title="Game" allow="fullscreen; gamepad; autoplay"></iframe>
+  <div id="pad">
+    <button id="p-l" class="k t">L</button><button id="p-r" class="k t">R</button>
+    <div id="left"><div id="stick" role="img" aria-label="Control stick"><div id="nub"></div></div>
+      <div id="dpad" role="img" aria-label="Direction pad"><i></i><i></i><b></b><b></b><b></b><b></b></div></div>
+    <div id="right">
+      <div id="c"><button class="k" id="p-cu" aria-label="C up">▲</button><button class="k" id="p-cd" aria-label="C down">▼</button><button class="k" id="p-cl" aria-label="C left">◀</button><button class="k" id="p-cr" aria-label="C right">▶</button></div>
+      <button class="k" id="p-y">Y</button><button class="k" id="p-x">X</button>
+      <button class="k" id="p-b">B</button><button class="k" id="p-a">A</button></div>
+    <div id="mid"><button id="p-z" class="k t">Z</button><button id="p-start" class="k t">Start</button></div>
+  </div>
+  <button id="pause" aria-label="Pause menu"><i></i><i></i></button>
+  <div id="wait"><div id="waitart"></div><p id="waittext"></p><button id="waitback" class="go">Back to library</button></div>
+</div>
+
+<dialog id="dlg"></dialog>
+<div id="toast" role="status" hidden></div>
+<div id="drop" hidden>Drop to add to your library</div>
+<script src="config.js"></script>
+<script src="lib/jszip.min.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

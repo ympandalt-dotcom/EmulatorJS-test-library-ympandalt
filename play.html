@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Game</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}#game{width:100%;height:100%}
+.ejs_virtualGamepad_parent,.ejs_virtualGamepad_open{display:none!important}
+body:not(.menu) .ejs_menu_bar{display:none!important}
+</style></head><body><div id="game"></div>
+<script>
+// Runs one game with EmulatorJS. The library page (parent) hands over the game and sends the input.
+(async()=>{
+  const boot=parent.KB_BOOT; if(!boot) return;
+  try{
+    const file=new File([await boot.blob.arrayBuffer()],boot.file);
+    Object.assign(window,{
+      EJS_player:'#game',EJS_core:boot.core,EJS_gameUrl:file,EJS_gameName:boot.name,EJS_pathtodata:boot.cdn,
+      EJS_startOnLoaded:true,EJS_backgroundColor:'#000',EJS_color:'#ff4b3e',EJS_volume:boot.volume,
+      EJS_threads:!!window.crossOriginIsolated,EJS_defaultOptions:boot.options,
+      EJS_onGameStart(){boot.started(window.EJS_emulator)}
+    });
+    const s=document.createElement('script'); s.src=boot.cdn+'loader.js';
+    s.onerror=()=>boot.failed('The emulator could not be downloaded. Check your connection and try again.');
+    document.body.append(s);
+  }catch(e){boot.failed('This game could not be opened.')}
+})();
+addEventListener('keydown',e=>{if(e.key==='Escape'){e.stopImmediatePropagation();parent.KB_BOOT.pause()}},true);
+</script></body></html>

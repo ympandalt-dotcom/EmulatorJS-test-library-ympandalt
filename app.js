@@ -1,0 +1,462 @@
+'use strict';
+const CDN='https://cdn.emulatorjs.org/stable/data/';
+const $=id=>document.getElementById(id);
+/* Build DOM safely: text is always text, never markup. */
+function h(tag,props={},...kids){
+  const e=document.createElement(tag);
+  for(const [k,v] of Object.entries(props)) k in e&&k!=='list'?e[k]=v:e.setAttribute(k,v);
+  e.append(...kids.flat().filter(k=>k!==null&&k!==undefined&&k!==false)); return e;
+}
+let toastTimer;
+function toast(t,ms=2600){$('toast').textContent=t;$('toast').hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('toast').hidden=true,ms)}
+
+/* ================= systems ================= */
+const SYS={
+  n64:{name:'64-bit',ext:'z64 n64 v64',pad:'n'}, gb:{name:'GB / GBC',ext:'gb gbc',pad:'0'},
+  gba:{name:'GBA',ext:'gba',pad:'0'}, nes:{name:'NES',ext:'nes fds unf unif',pad:'0'},
+  snes:{name:'SNES',ext:'sfc smc fig swc',pad:'4'}, nds:{name:'DS',ext:'nds',pad:'4'},
+  segaMD:{name:'Mega Drive',ext:'md gen smd',pad:'4'}, segaMS:{name:'Master System',ext:'sms',pad:'0'},
+  segaGG:{name:'Game Gear',ext:'gg',pad:'0'}, pce:{name:'PC Engine',ext:'pce',pad:'0'},
+  ngp:{name:'Neo Pocket',ext:'ngp ngc',pad:'0'}, ws:{name:'WonderSwan',ext:'ws wsc',pad:'4'},
+  vb:{name:'Virtual Boy',ext:'vb',pad:'4'}, atari2600:{name:'Atari 2600',ext:'a26',pad:'0'}
+};
+const EXT={}; for(const [k,s] of Object.entries(SYS)) s.ext.split(' ').forEach(e=>EXT[e]=k);
+const IMG={png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',webp:'image/webp',gif:'image/gif'};
+const extOf=n=>(n.match(/\.([^./]+)$/)||['',''])[1].toLowerCase();
+const baseOf=n=>n.split('/').pop().replace(/\.[^.]+$/,'');
+const tidy=n=>baseOf(n).replace(/[\[(][^\])]*[\])]/g,'').replace(/[_]+/g,' ').replace(/\s+/g,' ').trim()||baseOf(n);
+const matchKey=n=>tidy(n).toLowerCase().replace(/[^\p{L}\p{N}]/gu,'');
+
+/* ================= storage ================= */
+let dbp;
+const db=()=>dbp||=new Promise((ok,no)=>{
+  const o=indexedDB.open('kilobrick-library',1);
+  o.onupgradeneeded=()=>['games','roms','prog'].forEach(s=>o.result.createObjectStore(s));
+  o.onsuccess=()=>ok(o.result); o.onerror=()=>no(o.error);
+});
+async function tx(store,mode,fn){
+  const d=await db();
+  return new Promise((ok,no)=>{const t=d.transaction(store,mode),q=fn(t.objectStore(store));t.oncomplete=()=>ok(q&&q.result);t.onerror=t.onabort=()=>no(t.error)});
+}
+const get=(s,k)=>tx(s,'readonly',o=>o.get(k)), put=(s,k,v)=>tx(s,'readwrite',o=>o.put(v,k)), del=(s,k)=>tx(s,'readwrite',o=>o.delete(k));
+const prefs=Object.assign({speed:'fast',pad:'auto',volume:.6,threads:false,fps:false,syncRoms:true,clientId:''},JSON.parse(localStorage.getItem('kb-prefs')||'{}'));
+const savePrefs=()=>localStorage.setItem('kb-prefs',JSON.stringify(prefs));
+
+/* ================= library data ================= */
+let catalog=[], games=new Map(), filter='all', query='';
+async function loadLibrary(){
+  try{catalog=await (await fetch('catalog.json')).json()}catch(e){catalog=[]}
+  const d=await db(), saved=await new Promise((ok,no)=>{const o=d.transaction('games').objectStore('games'),r=[];o.openCursor().onsuccess=e=>{const c=e.target.result;if(c){r.push(c.value);c.continue()}else ok(r)}});
+  const mine=new Map(saved.map(g=>[g.id,g]));
+  games=new Map();
+  for(const c of catalog) games.set(c.id,{...c,pack:true,...mine.get(c.id)});
+  for(const g of saved) if(!games.has(g.id)&&!g.id.startsWith('pack:')) games.set(g.id,g);
+}
+const shown=()=>[...games.values()].filter(g=>!g.gone);
+/* Keep only what differs from the built-in catalogue for free-pack games. */
+async function saveGame(g,touch=true){
+  if(touch) g.t=Date.now();
+  games.set(g.id,g);
+  const keep=g.pack?Object.fromEntries(['id','title','fav','last','secs','img','hasProg','gone','t'].filter(k=>k in g).map(k=>[k,g[k]])):g;
+  await put('games',g.id,keep);
+}
+async function romOf(g){
+  let b=await get('roms',g.id); if(b) return b;
+  if(!g.pack) return null;
+  const r=await fetch(g.rom); if(!r.ok) throw Error('missing');
+  b=await r.blob(); await put('roms',g.id,b); return b;
+}
+
+/* ================= cover art ================= */
+const urls=new Map();
+const hash=s=>{let v=2166136261;for(const c of s)v=Math.imul(v^c.codePointAt(0),16777619);return v>>>0};
+function drawnCover(g){
+  const n=hash(g.title),P=[['#ff4b3e','#ffc93c','#0b1445'],['#19c6b4','#fff4d1','#0b1445'],['#ffc93c','#ff4b3e','#2440d8'],['#5fd3f3','#fff','#152a9c'],['#0b1445','#ff4b3e','#19c6b4'],['#ff8fb1','#fff4d1','#6a1b6e']][n%6];
+  const r=(i,m)=>(hash(g.title+i)%m); let s='';
+  switch((n>>>4)%4){
+    case 0:{s=`<circle cx="${50+r(1,60)}" cy="46" r="24" fill="${P[1]}"/>`;for(let i=0;i<3;i++){const y=70+i*16;s+=`<path d="M0 ${y}L${20+r(i+5,40)} ${y-26}L${70+r(i+9,30)} ${y+6}L${110+r(i+13,30)} ${y-20}L160 ${y}V144H0Z" fill="${P[2]}" opacity="${.45+i*.25}"/>`}break}
+    case 1:for(let i=6;i>0;i--)s+=`<circle cx="${30+r(2,100)}" cy="${30+r(3,60)}" r="${i*17}" fill="${P[i%2?1:2]}" opacity=".9"/>`;break;
+    case 2:for(let i=0;i<6;i++)s+=`<path d="M${i*30-20+r(4,14)} 144V${112-i*17}H160V144Z" fill="${P[i%2?1:2]}"/>`;break;
+    default:for(let y=0;y<5;y++)for(let x=0;x<6;x++){const k=r(x*7+y*31,4);if(k)s+=`<path d="${['','M0 0H28V28Z','M0 0A28 28 0 0 1 28 28H0Z','M14 0L28 14L14 28L0 14Z'][k]}" transform="translate(${x*28-4} ${y*28})" fill="${P[1+(k+x)%2]}"/>`}
+  }
+  const t=document.createElement('template'); t.innerHTML=`<svg viewBox="0 0 160 144" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><path d="M0 0H160V144H0Z" fill="${P[0]}"/>${s}</svg>`;
+  return t.content.firstChild;
+}
+function art(g){
+  let src=g.cover||'';
+  if(g.img){ const u=urls.get(g.id); if(!u||u.b!==g.img){if(u)URL.revokeObjectURL(u.u);urls.set(g.id,{b:g.img,u:URL.createObjectURL(g.img)})} src=urls.get(g.id).u }
+  const box=h('span',{className:'art'},drawnCover(g));
+  if(src){const i=h('img',{src,alt:'',loading:'lazy',className:g.photo?'':'px'});i.onerror=()=>i.remove();box.append(i)}
+  return box;
+}
+
+/* ================= library screen ================= */
+const ago=t=>{const m=(Date.now()-t)/6e4;return m<2?'just now':m<60?Math.round(m)+' min ago':m<1440?Math.round(m/60)+' h ago':Math.round(m/1440)+' days ago'};
+const spent=s=>s<60?'':s<3600?Math.round(s/60)+' min played':(s/3600).toFixed(1)+' h played';
+function render(){
+  const all=shown(), last=all.filter(g=>g.last).sort((a,b)=>b.last-a.last)[0], top=last||all[0], hero=$('hero');
+  hero.replaceChildren(); hero.hidden=!top;
+  if(top) hero.append(
+    h('div',{className:'txt'},h('h1',{textContent:top.title}),
+      h('p',{textContent:last?['Played '+ago(last.last),spent(last.secs||0)].filter(Boolean).join(', '):'Ready to play. '+all.length+' games are in your library.'}),
+      h('div',{className:'acts'},h('button',{className:'go',textContent:top.hasProg?'Continue':'Play',onclick:()=>play(top)}),h('button',{className:'alt',textContent:'Details',onclick:()=>details(top)}))),
+    h('div',{className:'set'},art(top)));
+  const count=k=>all.filter(g=>g.core===k).length;
+  const opts=[['all','All '+all.length],['fav','Favourites'],['mine','My games'],['pack','Free pack'],...Object.keys(SYS).filter(count).map(k=>[k,SYS[k].name])];
+  $('chips').replaceChildren(...opts.map(([k,t])=>{const b=h('button',{textContent:t,onclick(){filter=k;render()}});b.setAttribute('aria-pressed',filter===k);return b}));
+  const q=query.toLowerCase(), list=all.filter(g=>(filter==='all'||filter==='fav'&&g.fav||filter==='mine'&&!g.pack||filter==='pack'&&g.pack||g.core===filter)&&(g.title+' '+(g.by||'')).toLowerCase().includes(q))
+    .sort((a,b)=>(b.last||0)-(a.last||0)||!!a.pack-!!b.pack||a.title.localeCompare(b.title));
+  $('grid').replaceChildren(...list.map(g=>h('div',{className:'game'},
+    h('button',{className:'open',onclick:()=>play(g)},art(g),h('b',{textContent:g.title}),h('small',{textContent:[SYS[g.core]?.name||'Choose system',g.by].filter(Boolean).join(', ')})),
+    g.hasProg?h('span',{className:'flag',textContent:'Saved'}):null,
+    (()=>{const b=h('button',{className:'more',textContent:'⋯',onclick:()=>details(g)});b.setAttribute('aria-label','Options for '+g.title);return b})())));
+  $('none').hidden=!!list.length;
+  $('none').textContent=q?'No game matches that search.':filter==='fav'?'Open a game’s ⋯ menu to add it to Favourites.':'Tap Add games to pick game files, images or a .zip.';
+}
+$('q').oninput=e=>{query=e.target.value;render()};
+
+/* ================= dialogs ================= */
+const dlg=$('dlg');
+function show(...kids){dlg.replaceChildren(...kids.flat().filter(Boolean));if(!dlg.open)dlg.showModal();dlg.scrollTop=0}
+dlg.addEventListener('click',e=>{if(e.target===dlg){const r=dlg.getBoundingClientRect();if(e.clientY<r.top||e.clientY>r.bottom||e.clientX<r.left||e.clientX>r.right)dlg.close()}});
+const btn=(t,f,c='alt')=>h('button',{textContent:t,onclick:f,className:c});
+const pick=(accept,many)=>new Promise(ok=>{const i=h('input',{type:'file',multiple:!!many,accept:accept||''});i.onchange=()=>ok([...i.files]);i.click()});
+function sysSelect(g){
+  const s=h('select',{},h('option',{value:'',textContent:'Choose'}),Object.entries(SYS).map(([k,v])=>h('option',{value:k,textContent:v.name})));
+  s.value=g.core||''; s.onchange=async()=>{g.core=s.value;await saveGame(g);render()}; return h('label',{},'System',s);
+}
+function details(g){
+  const name=h('input',{type:'text',value:g.title}); name.onchange=async()=>{g.title=name.value.trim()||g.title;await saveGame(g);render()};
+  let sure=false;
+  show(art(g),h('h2',{textContent:g.title}),
+    h('p',{textContent:[SYS[g.core]?.name,g.by&&'by '+g.by,spent(g.secs||0)].filter(Boolean).join(', ')}),
+    h('div',{className:'row'},btn(g.hasProg?'Continue':'Play',()=>{dlg.close();play(g)},'go'),
+      btn(g.hasProg?'Start over':(g.fav?'Unfavourite':'Favourite'),async()=>{if(g.hasProg){dlg.close();return play(g,true)}g.fav=!g.fav;await saveGame(g);render();details(g)}),
+      g.hasProg&&btn(g.fav?'Unfavourite':'Favourite',async()=>{g.fav=!g.fav;await saveGame(g);render();details(g)}),
+      btn('Change image',async()=>{const [f]=await pick('image/*');if(f){g.img=f;g.photo=true;await saveGame(g);render();details(g)}}),
+      btn('Remove',async e=>{if(!sure){sure=true;e.target.textContent='Tap again to remove';return}await removeGame(g);dlg.close();render();toast('Removed')},'alt danger')),
+    h('label',{},'Name',name), g.pack?null:sysSelect(g),
+    g.pack&&h('p',{className:'note'},'Free homebrew, licence '+g.license+'. ',h('a',{href:g.source,target:'_blank',rel:'noopener',textContent:'Source and author'})));
+}
+async function removeGame(g){
+  await del('roms',g.id);await del('prog',g.id);
+  const keep=g.pack?{...g}:{id:g.id,title:g.title,core:g.core}; delete keep.img; delete keep.hasProg;
+  await saveGame({...keep,gone:true});
+}
+function settings(){
+  const check=(k,t,f)=>{const i=h('input',{type:'checkbox',checked:prefs[k]});i.onchange=()=>{prefs[k]=i.checked;savePrefs();f&&f()};return h('label',{},t,i)};
+  const sel=(k,t,o)=>{const s=h('select',{},o.map(([v,n])=>h('option',{value:v,textContent:n})));s.value=prefs[k];s.onchange=()=>{prefs[k]=s.value;savePrefs()};return h('label',{},t,s)};
+  show(h('h2',{textContent:'Settings'}),
+    sel('speed','Speed',[['turbo','Turbo'],['fast','Fast'],['sharp','Sharp picture']]),
+    h('p',{className:'note',textContent:'Speed applies to 64-bit games. Turbo also skips some effects, so a few games may show glitches.'}),
+    check('threads','Use several CPU cores (experimental)',threads), check('fps','Show FPS in games'),
+    sel('pad','Touch controls',[['auto','Fade when idle'],['always','Always visible'],['off','Hidden']]),
+    h('div',{className:'row'},btn('Export backup',exportAll),btn('Import backup',()=>$('file').click()),
+      shown().length<games.size&&btn('Restore free pack',async()=>{for(const g of games.values())if(g.pack&&g.gone){g.gone=false;await saveGame(g)}render();dlg.close()},'alt wide'),
+      btn('Done',()=>dlg.close(),'go wide')),
+    h('p',{className:'note',textContent:'On iPhone, use Share, then Add to Home Screen. Opened from there, games fill the whole screen.'}));
+}
+$('settings').onclick=settings;
+
+/* ================= adding games ================= */
+const MAX=600*1024*1024;
+async function idFor(blob){
+  if(!crypto.subtle) return 'f'+hash(blob.size+String.fromCharCode(...new Uint8Array(await blob.slice(0,4096).arrayBuffer()))).toString(16);
+  return [...new Uint8Array(await crypto.subtle.digest('SHA-1',await blob.arrayBuffer()))].map(v=>v.toString(16).padStart(2,'0')).join('');
+}
+async function sniff(blob,name){
+  const m=[...new Uint8Array(await blob.slice(0,4).arrayBuffer())].map(v=>v.toString(16).padStart(2,'0')).join('');
+  if(['80371240','37804012','40123780'].includes(m)) return 'n64';
+  if(m==='4e45531a') return 'nes';
+  return EXT[extOf(name)]||null;
+}
+async function addRom(blob,name,out){
+  const core=await sniff(blob,name); if(!core&&extOf(name)!=='bin') return false;
+  const id=await idFor(blob), old=games.get(id);
+  await put('roms',id,blob);
+  const g=old&&!old.gone?old:{id,title:tidy(name),file:name.split('/').pop(),core:core||'',added:Date.now()};
+  await saveGame(g); out.games.push([g,name]); return true;
+}
+async function readFile(f,name,out,depth=0){
+  const e=extOf(name);
+  if(IMG[e]) return out.images.push([new Blob([f],{type:IMG[e]}),name]);
+  if(e==='zip'){
+    let z; try{z=await JSZip.loadAsync(f)}catch(x){return out.bad.push(name)}
+    if(z.file('kilobrick.json')) return importBackup(z,out);
+    for(const it of Object.values(z.files)){
+      const x=extOf(it.name);
+      if(it.dir||/__MACOSX|(^|\/)\./.test(it.name)||!(EXT[x]||IMG[x]||x==='bin'||x==='zip'&&depth<1)) continue;
+      if((it._data?.uncompressedSize||0)>MAX){out.bad.push(it.name);continue}
+      toast('Unpacking '+it.name.split('/').pop(),60000);
+      await readFile(await it.async('blob'),it.name,out,depth+1);
+    }
+    return;
+  }
+  if(!await addRom(f,name,out)) out.bad.push(name);
+}
+async function addFiles(files){
+  if(!files.length) return;
+  const out={games:[],images:[],bad:[],restored:0}; toast('Adding games',60000);
+  try{ for(const f of files) await readFile(f,f.name,out) }
+  catch(e){ toast(e&&e.name==='QuotaExceededError'?'This browser is out of storage space.':'Something went wrong while adding files.'); await loadLibrary(); return render() }
+  navigator.storage?.persist?.().catch(()=>{});
+  /* images named like a game become its cover */
+  let used=0; const pool=[...games.values()].filter(g=>!g.gone);
+  for(const [b,n] of out.images){
+    const k=matchKey(n), g=pool.find(g=>matchKey(g.file||g.title)===k||matchKey(g.title)===k)||(out.games.length===1&&out.images.length===1?out.games[0][0]:null);
+    if(g){g.img=b;g.photo=true;await saveGame(g);used++}
+  }
+  if(out.games.length) filter='all';
+  render();
+  const s=[]; if(out.games.length)s.push(out.games.length+(out.games.length>1?' games added':' game added')); if(used)s.push(used+(used>1?' covers set':' cover set')); if(out.restored)s.push(out.restored+' restored');
+  if(out.bad.length)s.push(out.bad.length+' not recognised'); if(out.images.length>used)s.push((out.images.length-used)+' images matched no game');
+  toast(s.join(', ')||'No games found in that file',4000);
+  const ask=out.games.map(x=>x[0]).find(g=>!g.core); if(ask) details(ask);
+}
+$('add').onclick=()=>$('file').click();
+$('file').onchange=e=>{const f=[...e.target.files];e.target.value='';if(dlg.open)dlg.close();addFiles(f)};
+let drag=0; const files=e=>[...(e.dataTransfer?.types||[])].includes('Files');
+addEventListener('dragenter',e=>{if(files(e)){drag++;$('drop').hidden=false}});
+addEventListener('dragleave',e=>{if(files(e)&&--drag<=0){drag=0;$('drop').hidden=true}});
+addEventListener('dragover',e=>e.preventDefault());
+addEventListener('drop',e=>{e.preventDefault();drag=0;$('drop').hidden=true;addFiles([...e.dataTransfer.files])});
+
+/* ================= backup zip ================= */
+const plain=g=>{const {img,cover,rom,by,license,source,...m}=g;return m};
+async function exportAll(){
+  toast('Building backup',60000);
+  const z=new JSZip(), list=[...games.values()].filter(g=>g.t);
+  z.file('kilobrick.json',JSON.stringify({v:1,games:list.map(plain)}));
+  for(const g of list){
+    if(g.gone) continue;
+    if(g.img) z.file('covers/'+g.id.replace(':','_'),g.img);
+    if(!g.pack){const r=await get('roms',g.id);if(r)z.file('roms/'+g.id,r)}
+    const p=await get('prog',g.id); if(p){z.file('progress/'+g.id.replace(':','_')+'.state',p.state);if(p.sav)z.file('progress/'+g.id.replace(':','_')+'.sav',p.sav)}
+  }
+  const u=URL.createObjectURL(await z.generateAsync({type:'blob',compression:'DEFLATE',compressionOptions:{level:3}}));
+  h('a',{href:u,download:'kilobrick-backup.zip'}).click(); setTimeout(()=>URL.revokeObjectURL(u),6e4); toast('Backup downloaded');
+}
+async function importBackup(z,out){
+  const list=JSON.parse(await z.file('kilobrick.json').async('string')).games;
+  for(const m of list){
+    if(typeof m.id!=='string') continue;
+    const k=m.id.replace(':','_'), old=games.get(m.id); if(old&&(old.t||0)>=(m.t||0)&&!old.gone) continue;
+    const g={...(m.pack?catalog.find(c=>c.id===m.id):{}),...m}, c=z.file('covers/'+k), r=z.file('roms/'+m.id), s=z.file('progress/'+k+'.state'), v=z.file('progress/'+k+'.sav');
+    if(c) g.img=await c.async('blob'); if(r) await put('roms',m.id,await r.async('blob'));
+    if(s) await put('prog',m.id,{t:m.t,state:await s.async('uint8array'),sav:v?await v.async('uint8array'):null});
+    await saveGame(g,false); out.restored++;
+  }
+}
+
+/* ================= playing ================= */
+let cur=null, emu=null, startedAt=0, saving=null, lock=null, fresh=false, autosave;
+const playEl=$('play');
+const OPTIONS={
+  sharp:{'mupen64plus-43screensize':'640x480'},
+  fast:{'mupen64plus-43screensize':'320x240','mupen64plus-MultiSampling':'0','mupen64plus-txFilterMode':'None','mupen64plus-txEnhancementMode':'None'},
+  turbo:{'mupen64plus-43screensize':'320x240','mupen64plus-MultiSampling':'0','mupen64plus-txFilterMode':'None','mupen64plus-txEnhancementMode':'None','mupen64plus-EnableFBEmulation':'False','mupen64plus-EnableCopyColorToRDRAM':'Off','mupen64plus-EnableCopyDepthToRDRAM':'Off'}
+};
+function goFull(){
+  if(document.fullscreenElement) return;
+  const e=document.documentElement, f=e.requestFullscreen||e.webkitRequestFullscreen;
+  try{f&&Promise.resolve(f.call(e,{navigationUI:'hide'})).catch(()=>{})}catch(x){}
+}
+async function play(g,startOver=false){
+  if(cur) return;
+  if(!g.core) return details(g);
+  goFull();                                        /* must happen inside the tap */
+  cur=g; fresh=startOver; emu=null; document.body.classList.add('playing'); playEl.hidden=false; $('wait').hidden=false; $('waitback').hidden=true;
+  $('waitart').replaceChildren(art(g)); $('waittext').textContent='Starting '+g.title; dressPad(g.core); applyPad();
+  history.pushState({play:1},'');
+  let blob; try{blob=await romOf(g)}catch(e){}
+  if(cur!==g) return;
+  if(!blob) return failed('The game file is not on this device. Add it again, or sign in and sync.');
+  window.KB_BOOT={blob,core:g.core,file:g.pack?g.rom.split('/').pop():(g.file||g.title+'.'+SYS[g.core].ext.split(' ')[0]),name:g.id.replace(':','-'),cdn:CDN,volume:prefs.volume,
+    options:{...(g.core==='n64'?OPTIONS[prefs.speed]:{}),...(prefs.fps?{fps:'show'}:{})},started,failed,pause:pauseMenu};
+  $('frame').contentWindow.location.replace('play.html');   /* replace: Back leaves the game */
+  setTimeout(()=>{if(cur===g&&!emu){$('waittext').textContent='Still loading. The first start downloads the emulator.';$('waitback').hidden=false}},9000);
+}
+function failed(t){$('waittext').textContent=t;$('waitback').hidden=false}
+async function started(e){
+  emu=e; startedAt=Date.now(); const g=cur; g.last=Date.now(); await saveGame(g);
+  const p=await get('prog',g.id);
+  if(p&&!fresh) setTimeout(()=>{try{emu.gameManager.loadState(new Uint8Array(p.state));toast('Picked up where you left off')}catch(x){toast('The saved spot could not be loaded')}finally{$('wait').hidden=true}},500);
+  else $('wait').hidden=true;
+  focusGame(); wake(); poke(); keepAwake(); clearInterval(autosave); autosave=setInterval(()=>{if(!dlg.open)save(true)},180000);
+}
+const focusGame=()=>{try{$('frame').contentWindow.focus()}catch(e){}};
+function keepAwake(){navigator.wakeLock?.request('screen').then(l=>lock=l).catch(()=>{})}
+function setPaused(on){if(!emu)return;letGo();try{on?emu.pause():emu.play()}catch(e){try{emu.gameManager.toggleMainLoop(on?0:1)}catch(x){}}}
+/* A snapshot is the exact moment; .sav is the cartridge's own save memory. */
+function save(quiet){
+  if(!emu||!cur) return Promise.resolve(false); if(saving) return saving;
+  const g=cur,e=emu;
+  return saving=(async()=>{
+    try{
+      const state=new Uint8Array(await e.gameManager.getState()); let sav=null;
+      try{const s=e.gameManager.getSaveFile();if(s)sav=new Uint8Array(s)}catch(x){}
+      await put('prog',g.id,{t:Date.now(),state,sav}); g.hasProg=true;
+      g.secs=(g.secs||0)+Math.round((Date.now()-startedAt)/1000); startedAt=Date.now();
+      if(!g.photo&&!g.cover) try{const s=await e.gameManager.screenshot();if(s&&s.length)g.img=new Blob([new Uint8Array(s)],{type:'image/png'})}catch(x){}
+      await saveGame(g); if(!quiet) toast('Progress saved'); return true;
+    }catch(x){ if(!quiet) toast('Could not save here. Try again in a moment.'); return false }
+    finally{saving=null}
+  })();
+}
+function pauseMenu(){
+  if(!cur||dlg.open) return; if(!emu){return quit()}
+  setPaused(true);
+  let quitting=false;
+  const close=()=>dlg.close(), vol=h('input',{type:'range',min:0,max:1,step:.05,value:prefs.volume});
+  vol.oninput=()=>{prefs.volume=+vol.value;savePrefs();try{emu.setVolume(prefs.volume)}catch(e){}};
+  const pad=h('select',{},[['auto','Fade when idle'],['always','Always visible'],['off','Hidden']].map(([v,n])=>h('option',{value:v,textContent:n}))); pad.value=prefs.pad; pad.onchange=()=>{prefs.pad=pad.value;savePrefs();applyPad()};
+  show(h('h2',{textContent:cur.title}),h('div',{className:'row'},
+    btn('Resume',close,'go wide'),btn('Save',()=>save()),
+    btn('Load',async()=>{const p=await get('prog',cur.id);if(!p)return toast('Nothing saved yet');emu.gameManager.loadState(new Uint8Array(p.state));close();toast('Loaded')}),
+    btn(emu.isFastForward?'Normal speed':'Fast forward',()=>{sim(27,1);close()}),
+    btn(document.fullscreenElement?'Leave full screen':'Full screen',()=>{document.fullscreenElement?document.exitFullscreen():goFull();close()}),
+    btn('Restart game',()=>{emu.gameManager.restart();close()}),
+    btn('Keys and cheats',()=>{close();const b=$('frame').contentDocument.body,on=b.classList.toggle('menu');playEl.classList.toggle('nopad',on||padHidden());try{on?emu.menu.open(true):emu.menu.close()}catch(e){}toast(on?'Use the bar at the bottom. Pause again to hide it.':'')}),
+    btn('Save and quit',async()=>{quitting=true;close();$('wait').hidden=false;$('waittext').textContent='Saving';await save(true);quit()},'alt wide')),
+    h('label',{},'Volume',vol),h('label',{},'Touch controls',pad));
+  dlg.addEventListener('close',()=>{if(!quitting&&cur){setPaused(false);focusGame();poke()}},{once:true});
+}
+function quit(viaBack){
+  if(!cur) return; clearInterval(autosave); letGo(); cur=null; emu=null; window.KB_BOOT=null;
+  $('frame').contentWindow.location.replace('about:blank'); playEl.hidden=true; document.body.classList.remove('playing'); lock?.release?.(); lock=null;
+  if(document.fullscreenElement) document.exitFullscreen().catch(()=>{});
+  if(!viaBack&&history.state?.play) history.back();
+  render(); if(token()) sync(true);
+}
+$('waitback').onclick=()=>quit(); $('pause').onclick=pauseMenu;
+addEventListener('popstate',async()=>{if(cur){if(dlg.open)dlg.close();await save(true);quit(true)}});
+document.addEventListener('visibilitychange',()=>{if(document.hidden){if(emu&&!dlg.open)save(true)}else if(emu)keepAwake()});
+
+/* ---- touch pad: EmulatorJS input numbers ---- */
+const MAPS={n:{a:0,b:1,z:12,cu:23,cd:22,cl:21,cr:20},x:{a:8,b:0,x:9,y:1,z:2}}, held={};
+let map=MAPS.n, analog=true; const FULL=0x7fff, dirs=[0,0,0,0], arms=[...document.querySelectorAll('#dpad b')];
+const sim=(i,v)=>{if(emu&&i!==undefined)try{emu.gameManager.simulateInput(0,i,v)}catch(e){}};
+function dressPad(core){
+  const p=SYS[core].pad; analog=p==='n'; map={start:3,l:10,r:11,...(analog?MAPS.n:MAPS.x)};
+  playEl.classList.remove('pad2','padn','pad0'); if(analog) playEl.classList.add('padn'); else{playEl.classList.add('pad2');if(p==='0'&&core!=='gba')playEl.classList.add('pad0')}
+  $('p-x').hidden=$('p-y').hidden=core==='gba'; $('p-z').textContent=analog?'Z':'Select';
+}
+const hasPadGamepad=()=>[...(navigator.getGamepads?.()||[])].some(Boolean);
+const padHidden=()=>prefs.pad==='off'||hasPadGamepad()||(prefs.pad==='auto'&&!matchMedia('(any-pointer:coarse)').matches);
+function applyPad(){playEl.classList.toggle('nopad',padHidden());playEl.classList.toggle('always',prefs.pad==='always')}
+addEventListener('gamepadconnected',applyPad); addEventListener('gamepaddisconnected',applyPad);
+let idle; function poke(){playEl.classList.remove('idle');clearTimeout(idle);idle=setTimeout(()=>{if(!Object.values(held).some(Boolean))playEl.classList.add('idle')},2500)}
+/* wake the faint controls on any touch or mouse move, also over the game itself */
+function wake(){try{const w=$('frame').contentWindow;['pointerdown','pointermove'].forEach(n=>w.addEventListener(n,poke,{passive:true}))}catch(e){}}
+playEl.addEventListener('pointerdown',poke); playEl.addEventListener('pointermove',poke);
+function key(n,on){
+  if(!!held[n]===on) return; held[n]=on; $('p-'+n).classList.toggle('dn',on);
+  sim(map[n],on?(map[n]>15?FULL:1):0); if(on) navigator.vibrate?.(8);
+}
+for(const n of ['a','b','x','y','l','r','z','start','cu','cd','cl','cr']){
+  const e=$('p-'+n); e.addEventListener('pointerdown',v=>{v.preventDefault();e.setPointerCapture(v.pointerId);key(n,true)});
+  for(const t of ['pointerup','pointercancel','lostpointercapture']) e.addEventListener(t,()=>key(n,false));
+}
+function setDirs(n){n.forEach((v,i)=>{if(v!==dirs[i]){dirs[i]=v;arms[i].classList.toggle('dn',!!v);sim(4+i,v)}})}
+const toDirs=(x,y)=>{const d=Math.hypot(x,y),k=.38*d;return d<.18?[0,0,0,0]:[+(y<-k),+(y>k),+(x<-k),+(x>k)]};
+function setStick(x,y){
+  $('nub').style.transform=`translate(${x*38}%,${y*38}%)`; if(!analog) return;
+  const f=v=>Math.round(Math.max(0,v)*FULL); sim(16,f(x));sim(17,f(-x));sim(18,f(y));sim(19,f(-y));
+}
+function track(el,move,end){
+  let id=null; const at=v=>{const b=el.getBoundingClientRect();return [(v.clientX-b.left)/b.width*2-1,(v.clientY-b.top)/b.height*2-1]};
+  el.addEventListener('pointerdown',v=>{v.preventDefault();id=v.pointerId;el.setPointerCapture(id);held[el.id]=true;move(...at(v))});
+  el.addEventListener('pointermove',v=>{if(v.pointerId===id)move(...at(v))});
+  for(const t of ['pointerup','pointercancel','lostpointercapture']) el.addEventListener(t,v=>{if(v.pointerId===id){id=null;held[el.id]=false;end()}});
+}
+track($('stick'),(x,y)=>{const d=Math.max(.8,Math.hypot(x,y));setStick(x/d,y/d)},()=>setStick(0,0));
+track($('dpad'),(x,y)=>setDirs(toDirs(x,y)),()=>setDirs([0,0,0,0]));
+function letGo(){for(const n in map)key(n,false);setDirs([0,0,0,0]);setStick(0,0)}
+playEl.addEventListener('contextmenu',e=>e.preventDefault());
+
+/* ================= Google sign-in and sync =================
+   Files go to the app's private folder in the player's own Drive (scope drive.appdata). */
+const clientId=()=>window.KB_CONFIG?.googleClientId||prefs.clientId;
+const token=()=>{const t=JSON.parse(sessionStorage.getItem('kb-token')||'null');return t&&t.until>Date.now()?t.value:null};
+const home=()=>location.origin+location.pathname.replace(/index\.html$/,'');
+function signIn(){
+  const state=[...crypto.getRandomValues(new Uint8Array(16))].map(v=>v.toString(16)).join(''); sessionStorage.setItem('kb-state',state);
+  location.href='https://accounts.google.com/o/oauth2/v2/auth?'+new URLSearchParams({client_id:clientId(),redirect_uri:home(),response_type:'token',scope:'openid email profile https://www.googleapis.com/auth/drive.appdata',state});
+}
+function catchToken(){
+  const p=new URLSearchParams(location.hash.slice(1)); if(!p.has('state')) return false;
+  const ok=p.get('state')===sessionStorage.getItem('kb-state'); sessionStorage.removeItem('kb-state'); history.replaceState(null,'',location.pathname);
+  if(!ok||!p.get('access_token')){toast('Google sign-in did not finish');return false}
+  sessionStorage.setItem('kb-token',JSON.stringify({value:p.get('access_token'),until:Date.now()+(+p.get('expires_in')-60)*1000})); return true;
+}
+async function api(url,o={}){
+  const r=await fetch(url,{...o,headers:{Authorization:'Bearer '+token(),...o.headers}});
+  if(r.status===401){sessionStorage.removeItem('kb-token');label()} if(!r.ok) throw Error('Google '+r.status); return r;
+}
+let me=JSON.parse(localStorage.getItem('kb-me')||'null');
+function label(){$('account').textContent=token()?(me?.name||'Signed in'):me?'Sign in again':'Sign in'}
+function account(){
+  if(!clientId()){
+    const i=h('input',{type:'text',placeholder:'…apps.googleusercontent.com'});
+    return show(h('h2',{textContent:'Turn on Google sign-in'}),h('p',{textContent:'Google needs to know this site first. You do this once, for free:'}),
+      h('ol',{},h('li',{},'Open ',h('a',{href:'https://console.cloud.google.com/apis/credentials',target:'_blank',rel:'noopener',textContent:'Google Cloud credentials'}),' and make a project.'),h('li',{textContent:'Turn on the Google Drive API for it.'}),h('li',{textContent:'Create an OAuth client ID of type Web application.'}),h('li',{},'Under Authorized redirect URIs add ',h('code',{textContent:home()})),h('li',{textContent:'Paste the client ID here.'})),
+      h('label',{},'Client ID',i),h('div',{className:'row'},btn('Not now',()=>dlg.close()),btn('Save',()=>{const v=i.value.trim();if(!/\.apps\.googleusercontent\.com$/.test(v))return toast('That does not look like a client ID');prefs.clientId=v;savePrefs();account()},'go')),
+      h('p',{className:'note',textContent:'Without it, everything still saves on this device.'}));
+  }
+  if(!token()) return show(h('h2',{textContent:'Sign in with Google'}),h('p',{textContent:'Your library, images and progress sync to a private folder in your own Google Drive. Kilobrick cannot see your other files.'}),h('div',{className:'row'},btn('Not now',()=>dlg.close()),btn('Continue',signIn,'go')));
+  const c=h('input',{type:'checkbox',checked:prefs.syncRoms}); c.onchange=()=>{prefs.syncRoms=c.checked;savePrefs()};
+  show(h('h2',{textContent:me?.name||'Signed in'}),h('p',{textContent:me?.email||''}),h('label',{},'Sync my game files too',c),
+    h('div',{className:'row'},btn('Sync now',()=>{dlg.close();sync()},'go wide'),btn('Sign out',()=>{const t=token();sessionStorage.removeItem('kb-token');localStorage.removeItem('kb-me');me=null;if(t)fetch('https://oauth2.googleapis.com/revoke?token='+encodeURIComponent(t),{method:'POST',mode:'no-cors'}).catch(()=>{});label();dlg.close();toast('Signed out. Your games stay on this device.')},'alt wide')));
+}
+$('account').onclick=account;
+const DRIVE='https://www.googleapis.com/drive/v3/files', UP='https://www.googleapis.com/upload/drive/v3/files';
+async function upload(old,name,t,blob){
+  const meta={name,appProperties:{t:String(t)}}; if(!old) meta.parents=['appDataFolder'];
+  const r=await api(UP+(old?'/'+old.id:'')+'?uploadType=resumable',{method:old?'PATCH':'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(meta)});
+  const x=await fetch(r.headers.get('Location'),{method:'PUT',body:blob}); if(!x.ok) throw Error('upload '+x.status);
+}
+const b64=b=>new Promise(ok=>{const r=new FileReader();r.onload=()=>ok(r.result);r.readAsDataURL(b)});
+let syncing=false;
+async function sync(quiet){
+  if(syncing||!token()) return; syncing=true; $('account').textContent='Syncing';
+  try{
+    const remote=new Map(); let page='';
+    do{const j=await (await api(DRIVE+'?'+new URLSearchParams({spaces:'appDataFolder',pageSize:1000,fields:'nextPageToken,files(id,name,appProperties)',...(page&&{pageToken:page})}))).json();
+      for(const f of j.files) remote.set(f.name,{id:f.id,t:+f.appProperties?.t||0}); page=j.nextPageToken}while(page);
+    const down=async f=>(await api(DRIVE+'/'+f.id+'?alt=media')).blob();
+    /* newest wins, one game at a time */
+    for(const [name,f] of remote) if(name.startsWith('meta:')){
+      const id=name.slice(5), mine=games.get(id); if((mine?.t||0)>=f.t) continue;
+      const m=JSON.parse(await (await down(f)).text()), g={...(catalog.find(c=>c.id===id)||{}),...m,id,t:f.t}; if(id.startsWith('pack:'))g.pack=true;
+      if(m.img) g.img=await (await fetch(m.img)).blob(); else delete g.img;
+      if(g.gone){await del('roms',id);await del('prog',id)} await saveGame(g,false);
+    }
+    for(const g of [...games.values()]){
+      if(!g.t) continue;
+      const p=await get('prog',g.id), rp=remote.get('prog:'+g.id), rr=remote.get('rom:'+g.id), rm=remote.get('meta:'+g.id);
+      if(g.gone){for(const x of [rp,rr])if(x)await api(DRIVE+'/'+x.id,{method:'DELETE'})}
+      else{
+        if(rp&&rp.t>(p?.t||0)){const z=await JSZip.loadAsync(await down(rp));await put('prog',g.id,{t:rp.t,state:await z.file('state').async('uint8array'),sav:z.file('sav')?await z.file('sav').async('uint8array'):null});g.hasProg=true;await saveGame(g,false)}
+        else if(p&&p.t>(rp?.t||0)){const z=new JSZip();z.file('state',p.state);if(p.sav)z.file('sav',p.sav);await upload(rp,'prog:'+g.id,p.t,await z.generateAsync({type:'blob',compression:'DEFLATE'}))}
+        if(!g.pack&&prefs.syncRoms){const r=await get('roms',g.id);if(r&&!rr)await upload(null,'rom:'+g.id,g.t,r);else if(!r&&rr)await put('roms',g.id,await down(rr))}
+      }
+      if(g.t>(rm?.t||0)) await upload(rm,'meta:'+g.id,g.t,new Blob([JSON.stringify({...plain(g),img:g.img?await b64(g.img):null})]));
+    }
+    if(!quiet) toast('Library synced');
+  }catch(e){toast(token()?'Sync stopped early. It will carry on next time.':'Your Google session ended. Sign in again to sync.')}
+  finally{syncing=false;label();if(!cur)render()}
+}
+
+/* ================= threads, offline, start ================= */
+async function threads(){
+  if(!('serviceWorker' in navigator)) return toast('This browser cannot do that');
+  await navigator.serviceWorker.register(prefs.threads?'sw.js?coi=1':'sw.js'); toast('Reloading'); setTimeout(()=>location.reload(),900);
+}
+(async()=>{
+  const back=catchToken(); label();
+  try{await loadLibrary()}catch(e){toast('This browser is blocking storage, so games cannot be kept.',6000)}
+  render();
+  if('serviceWorker' in navigator&&location.protocol.startsWith('http')) navigator.serviceWorker.register(prefs.threads?'sw.js?coi=1':'sw.js').catch(()=>{});
+  if(back){try{me=await (await api('https://www.googleapis.com/oauth2/v3/userinfo')).json();me={name:me.name,email:me.email};localStorage.setItem('kb-me',JSON.stringify(me))}catch(e){}label();toast('Signed in')}
+  if(token()) sync(!back);
+})();
