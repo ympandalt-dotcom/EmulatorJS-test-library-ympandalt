@@ -43,7 +43,7 @@ async function tx(store,mode,fn){
   return new Promise((ok,no)=>{const t=d.transaction(store,mode),q=fn(t.objectStore(store));t.oncomplete=()=>ok(q&&q.result);t.onerror=t.onabort=()=>no(t.error)});
 }
 const get=(s,k)=>tx(s,'readonly',o=>o.get(k)), put=(s,k,v)=>tx(s,'readwrite',o=>o.put(v,k)), del=(s,k)=>tx(s,'readwrite',o=>o.delete(k));
-const prefs=Object.assign({speed:'fast',pad:'auto',volume:.6,threads:false,fps:false,syncRoms:true,clientId:''},JSON.parse(localStorage.getItem('kb-prefs')||'{}'));
+const prefs=Object.assign({speed:'fast',pad:'auto',volume:.6,control:'buttons',threads:false,fps:false,syncRoms:true,clientId:''},JSON.parse(localStorage.getItem('kb-prefs')||'{}'));
 const savePrefs=()=>localStorage.setItem('kb-prefs',JSON.stringify(prefs));
 
 /* ================= library data ================= */
@@ -154,7 +154,8 @@ function settings(){
     sel('speed','Speed',[['turbo','Turbo'],['fast','Fast'],['sharp','Sharp picture']]),
     h('p',{className:'note',textContent:'Speed applies to 64-bit games. Turbo also skips some effects, so a few games may show glitches.'}),
     check('threads','Use several CPU cores (experimental)',threads), check('fps','Show FPS in games'),
-    sel('pad','Touch controls',[['auto','Fade when idle'],['always','Always visible'],['off','Hidden']]),
+    controlSelect(), h('div',{className:'row'},btn('3DS screen layout',()=>{dlg.close();document.body.classList.add('playing');playEl.hidden=false;$('wait').hidden=true;playEl.classList.add('nopad','editing');DS.editor()},'alt wide')),
+    sel('pad','Button visibility',[['auto','Fade when idle'],['always','Always visible'],['off','Hidden']]),
     h('div',{className:'row'},btn('Export backup',exportAll),btn('Import backup',()=>$('file').click()),
       shown().length<games.size&&btn('Restore free pack',async()=>{for(const g of games.values())if(g.pack&&g.gone){g.gone=false;await saveGame(g)}render();dlg.close()},'alt wide'),
       btn('Done',()=>dlg.close(),'go wide')),
@@ -356,6 +357,9 @@ function goFull(){
 }
 /* 3DS needs several CPU threads, which a browser allows only after a special reload. */
 let sure3ds=false;
+const MOBILE=()=>APPLE_TOUCH||/Android|Mobi/i.test(navigator.userAgent);
+/* Phones and tablets get the lightest 3DS settings; "Old 3DS" also emulates less memory. */
+const LIGHT_3DS={'citra_resolution_factor':'1','citra_texture_filter':'none','citra_custom_textures':'disabled','citra_use_disk_shader_cache':'disabled','citra_is_new_3ds':'Old 3DS'};
 const APPLE_TOUCH=/iPad|iPhone/.test(navigator.userAgent)||(/Macintosh/.test(navigator.userAgent)&&navigator.maxTouchPoints>1);
 function ready3ds(g,startOver){
   const go=()=>{sure3ds=true;dlg.close();play(g,startOver)}, back=btn('Back',()=>dlg.close());
@@ -372,7 +376,7 @@ function ready3ds(g,startOver){
     return false;
   }
   if(APPLE_TOUCH){
-    show(h('h2',{textContent:'3DS will probably crash here'}),h('p',{textContent:'iPads and iPhones limit how much memory a web page can use, and 3DS games can need more than that. A computer is the better place for them.'}),h('div',{className:'row'},back,btn('Try anyway',go,'go')));
+    show(h('h2',{textContent:'3DS will probably crash here'}),h('p',{textContent:'iPads and iPhones limit how much memory a web page can use. Romik will use the lowest 3DS settings, but a game can still be too big.'}),h('div',{className:'row'},back,btn('Try anyway',go,'go')));
     return false;
   }
   if(g.locked){
@@ -404,7 +408,8 @@ async function play(g,startOver=false){
   if(cur!==g) return;
   if(!blob) return failed('The game file is not on this device. Add it again, or sign in and sync.');
   window.KB_BOOT={blob,core:g.core,file:g.pack?g.rom.split('/').pop():(g.file||g.title+'.'+SYS[g.core].ext.split(' ')[0]),name:g.id.replace(':','-'),cdn:g.core==='3ds'?CDN_NEXT:CDN,threads:g.core==='3ds'||prefs.threads,volume:prefs.volume,
-    options:{...(g.core==='n64'?OPTIONS[prefs.speed]:{}),...(prefs.fps?{fps:'show'}:{})},started,failed,pause:pauseMenu};
+    split:g.core==='3ds'&&!!prefs.ds?.custom,
+    options:{...(g.core==='n64'?OPTIONS[MOBILE()&&prefs.speed==='sharp'?'fast':prefs.speed]:{}),...(g.core==='3ds'&&MOBILE()?LIGHT_3DS:{}),...(prefs.fps?{fps:'show'}:{})},started,failed,pause:pauseMenu};
   $('frame').contentWindow.location.replace('play.html');   /* replace: Back leaves the game */
   setTimeout(()=>{if(cur===g&&!emu){$('waittext').textContent='Still loading. The first start downloads the emulator.';$('waitback').hidden=false}},9000);
 }
@@ -414,7 +419,7 @@ async function started(e){
   const p=await get('prog',g.id);
   if(p&&!fresh) setTimeout(()=>{try{emu.gameManager.loadState(new Uint8Array(p.state));toast('Picked up where you left off')}catch(x){toast('The saved spot could not be loaded')}finally{$('wait').hidden=true}},500);
   else $('wait').hidden=true;
-  focusGame(); wake(); poke(); keepAwake(); clearInterval(autosave); if(g.core!=='3ds') autosave=setInterval(()=>{if(!dlg.open)save(true)},180000);
+  focusGame(); wake(); poke(); keepAwake(); DS.start(); clearInterval(autosave); if(g.core!=='3ds') autosave=setInterval(()=>{if(!dlg.open)save(true)},180000);
 }
 const focusGame=()=>{try{$('frame').contentWindow.focus()}catch(e){}};
 function keepAwake(){navigator.wakeLock?.request('screen').then(l=>lock=l).catch(()=>{})}
@@ -435,6 +440,10 @@ function save(quiet){
     finally{saving=null}
   })();
 }
+function controlSelect(){
+  const s=h('select',{},h('option',{value:'buttons',textContent:'Buttons'}),h('option',{value:'touch',textContent:'Touch zones'}));
+  s.value=prefs.control; s.onchange=()=>{prefs.control=s.value;savePrefs();letGo();DS.controls()}; return h('label',{},'Controls',s);
+}
 function pauseMenu(){
   if(!cur||dlg.open) return; if(!emu){return quit()}
   setPaused(true);
@@ -450,11 +459,12 @@ function pauseMenu(){
     btn('Restart game',()=>{emu.gameManager.restart();close()}),
     btn('Keys and cheats',()=>{close();const b=$('frame').contentDocument.body,on=b.classList.toggle('menu');playEl.classList.toggle('nopad',on||padHidden());try{on?emu.menu.open(true):emu.menu.close()}catch(e){}toast(on?'Use the bar at the bottom. Pause again to hide it.':'')}),
     btn('Save and quit',async()=>{quitting=true;close();$('wait').hidden=false;$('waittext').textContent='Saving';await save(true);quit()},'alt wide')),
-    h('label',{},'Volume',vol),h('label',{},'Touch controls',pad));
+    cur.core==='3ds'&&h('div',{className:'row'},btn('Move and resize screens',()=>{close();DS.editor()},'alt wide')),
+    h('label',{},'Volume',vol),controlSelect(),h('label',{},'Button visibility',pad));
   dlg.addEventListener('close',()=>{if(!quitting&&cur){setPaused(false);focusGame();poke()}},{once:true});
 }
 function quit(viaBack){
-  if(!cur) return; clearInterval(autosave); letGo(); cur=null; emu=null; window.KB_BOOT=null;
+  if(!cur) return; clearInterval(autosave); DS.stop(); letGo(); cur=null; emu=null; window.KB_BOOT=null;
   $('frame').contentWindow.location.replace('about:blank'); playEl.hidden=true; document.body.classList.remove('playing'); lock?.release?.(); lock=null;
   if(document.fullscreenElement) document.exitFullscreen().catch(()=>{});
   if(!viaBack&&history.state?.play) history.back();
@@ -475,7 +485,7 @@ function dressPad(core){
   $('p-x').hidden=$('p-y').hidden=core==='gba'; $('p-z').textContent=n?'Z':'Select';
 }
 const hasPadGamepad=()=>[...(navigator.getGamepads?.()||[])].some(Boolean);
-const padHidden=()=>prefs.pad==='off'||hasPadGamepad()||(prefs.pad==='auto'&&!matchMedia('(any-pointer:coarse)').matches);
+const padHidden=()=>prefs.control==='touch'||prefs.pad==='off'||hasPadGamepad()||(prefs.pad==='auto'&&!matchMedia('(any-pointer:coarse)').matches);
 function applyPad(){playEl.classList.toggle('nopad',padHidden());playEl.classList.toggle('always',prefs.pad==='always')}
 addEventListener('gamepadconnected',applyPad); addEventListener('gamepaddisconnected',applyPad);
 let idle; function poke(){playEl.classList.remove('idle');clearTimeout(idle);idle=setTimeout(()=>{if(!Object.values(held).some(Boolean))playEl.classList.add('idle')},2500)}

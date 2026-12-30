@@ -9,6 +9,10 @@ body:not(.menu) .ejs_menu_bar{display:none!important}
 // Runs one game with EmulatorJS. The library page (parent) hands over the game and sends the input.
 (async()=>{
   const boot=parent.KB_BOOT; if(!boot) return;
+  if(boot.split){   /* custom 3DS screens copy the picture, so it has to stay readable */
+    const get=HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext=function(t,a){return get.call(this,t,String(t).startsWith('webgl')?{...a,preserveDrawingBuffer:true}:a)};
+  }
   try{
     const file=new File([boot.blob],boot.file);
     Object.assign(window,{

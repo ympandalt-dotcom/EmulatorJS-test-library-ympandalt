@@ -53,6 +53,8 @@
 
 <div id="play" hidden>
   <iframe id="frame" title="Game" allow="fullscreen; gamepad; autoplay"></iframe>
+  <canvas id="mir-top" class="mir" hidden></canvas><canvas id="mir-bot" class="mir" hidden></canvas>
+  <div id="zones" hidden><span>L</span><span>R</span><span>Move: drag</span><span id="guide-y">Y</span><span id="guide-x">X</span><span>B</span><span>A</span><span id="guide-z">Select</span><span>Start</span></div>
   <div id="pad">
     <button id="p-l" class="k t">L</button><button id="p-r" class="k t">R</button>
     <div id="left"><div id="stick" role="img" aria-label="Control stick"><div id="nub"></div></div>
@@ -63,6 +65,7 @@
       <button class="k" id="p-b">B</button><button class="k" id="p-a">A</button></div>
     <div id="mid"><button id="p-z" class="k t">Z</button><button id="p-start" class="k t">Start</button></div>
   </div>
+  <div id="edit" hidden></div>
   <button id="pause" aria-label="Pause menu"><i></i><i></i></button>
   <div id="wait"><div id="waitart"></div><p id="waittext"></p><button id="waitback" class="go">Back to library</button></div>
 </div>
@@ -74,5 +77,6 @@
 <script src="lib/jszip.min.js"></script>
 <script src="switch.js"></script>
 <script src="app.js"></script>
+<script src="ds.js"></script>
 </body>
 </html>
